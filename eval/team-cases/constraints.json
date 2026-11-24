@@ -1,0 +1,12 @@
+[
+  {
+    "id": "C1",
+    "text": "Do not use `std::binary_search` or `std::lower_bound`",
+    "deduction": 3.0
+  },
+  {
+    "id": "C2",
+    "text": "Implement binary search with logarithmic complexity",
+    "deduction": 2.0
+  }
+]
