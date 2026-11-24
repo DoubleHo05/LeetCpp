@@ -4,14 +4,12 @@ on:
   pull_request:
   push:
     branches: [main]
-    # The `pa2` submission tag must also produce a run, so PA2.md can link
+    # The `pa2` and `pa3` submission tags must also produce a run, so PA3.md can link
     # "the CI run for the tag". Without this line a tag push starts nothing.
-    tags: [pa2]
+    tags: [pa2, pa3]
 
-# One job, one command: the workflow runs the same `make check` a developer
-# runs locally. Nothing here is CI-only. A red `checks` status must be set as
-# a required status check on main (see README section 8) so it can block a
-# merge.
+# The workflow runs the unified `make check` plus the 9 Docker sandbox attack tests
+# in a real container runner as required by the PA#3 rubric.
 jobs:
   checks:
     name: checks
@@ -22,8 +20,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod
-          # Backend has no third-party modules yet (no go.sum), so there is
-          # nothing to cache.
           cache: false
 
       - uses: pnpm/action-setup@v4
@@ -41,3 +37,13 @@ jobs:
 
       - name: Run every quality check
         run: make check
+
+      - name: Build sandbox container image
+        run: docker build -f Dockerfile.sandbox -t leetkob-sandbox:latest .
+
+      - name: Build checker container image
+        run: docker build -f Dockerfile.checker -t leetkob-checker:latest .
+
+      - name: Run sandbox attack tests in Docker runner
+        run: |
+          cd backend && go test -v ./internal/sandbox
