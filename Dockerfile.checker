@@ -1,0 +1,16 @@
+# Dockerfile.checker - Builds container image for LeeTKOB constraint checker
+FROM golang:1.24-alpine AS builder
+
+WORKDIR /app
+COPY backend/go.mod ./backend/
+WORKDIR /app/backend
+COPY backend/ ./
+RUN CGO_ENABLED=0 go build -o /app/checker ./cmd/checker
+
+FROM alpine:3.20
+RUN apk add --no-cache bash nodejs
+
+WORKDIR /workspace
+COPY --from=builder /app/checker /usr/local/bin/checker
+
+ENTRYPOINT ["checker"]
