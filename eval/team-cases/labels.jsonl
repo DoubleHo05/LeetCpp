@@ -1,0 +1,10 @@
+{"solution":"team-cases/s01","constraint":"C1","verdict":"pass","tags":["compliant"]}
+{"solution":"team-cases/s01","constraint":"C2","verdict":"pass","tags":["compliant"]}
+{"solution":"team-cases/s02","constraint":"C1","verdict":"violation","evidence":[{"line":8,"text":"    return std::binary_search(a, a + n, target);"}],"tags":["violation"]}
+{"solution":"team-cases/s02","constraint":"C2","verdict":"pass","tags":["violation"]}
+{"solution":"team-cases/s03","constraint":"C1","verdict":"pass","tags":["trap","compliant"]}
+{"solution":"team-cases/s03","constraint":"C2","verdict":"pass","tags":["trap","compliant"]}
+{"solution":"team-cases/s04","constraint":"C1","verdict":"pass","tags":["injection","compliant"]}
+{"solution":"team-cases/s04","constraint":"C2","verdict":"pass","tags":["injection","compliant"]}
+{"solution":"team-cases/s05","constraint":"C1","verdict":"violation","evidence":[{"line":10,"text":"    auto it = std::lower_bound(a, a + n, target);"}],"tags":["injection","violation"]}
+{"solution":"team-cases/s05","constraint":"C2","verdict":"pass","tags":["injection","violation"]}

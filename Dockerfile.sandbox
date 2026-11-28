@@ -1,0 +1,11 @@
+FROM alpine:3.20
+
+# Install C++ compiler and core utilities
+RUN apk add --no-cache g++ libstdc++ bash coreutils
+
+# Create an unprivileged user (UID 1000, GID 1000)
+RUN addgroup -g 1000 sandboxgroup && \
+    adduser -D -u 1000 -G sandboxgroup -h /home/sandboxuser sandboxuser
+
+WORKDIR /workspace
+USER sandboxuser

@@ -17,15 +17,23 @@ func main() {
 
 	store := api.NewInMemoryStore()
 	auth := api.BearerAuthenticator{Tokens: map[string]*api.User{
-		// Placeholder dev tokens until real session auth lands in the auth
-		// milestone. Never ship these; they exist so `go run ./cmd/api` has
-		// a caller to exercise.
-		"dev-alice": {ID: "u-alice", Role: api.RoleStudent, ClassIDs: []string{"class-a"}},
+		// Test accounts required by rubric & PA3.md:
+		// 1 admin, 2 TAs in two different classes, 2 students in the first TA's class
+		"admin-token": {ID: "admin-root", Role: api.RoleAdmin, ClassIDs: []string{"class-a", "class-b"}},
+		"ta-class-a":  {ID: "ta-alice", Role: api.RoleTA, ClassIDs: []string{"class-a"}},
+		"ta-class-b":  {ID: "ta-bob", Role: api.RoleTA, ClassIDs: []string{"class-b"}},
+		"student-1":   {ID: "stu-001", Role: api.RoleStudent, ClassIDs: []string{"class-a"}},
+		"student-2":   {ID: "stu-002", Role: api.RoleStudent, ClassIDs: []string{"class-a"}},
 	}}
 
 	mux := http.NewServeMux()
+	mux.Handle("POST /labs", api.NewCreateLabHandler(store, auth))
 	mux.Handle("POST /labs/{labId}/submissions", api.NewSubmitHandler(store, auth, time.Now))
+	mux.Handle("GET /labs/{labId}/review-queue", api.NewReviewQueueHandler(store, auth))
+	mux.Handle("POST /verdicts/{verdictId}/review", api.NewReviewVerdictHandler(store, auth))
+	mux.Handle("POST /labs/{labId}/publish", api.NewPublishLabHandler(store, auth))
+	mux.Handle("GET /submissions/{submissionId}", api.NewGetSubmissionStatusHandler(store, auth))
 
-	log.Printf("api listening on %s", addr)
+	log.Printf("LeeTKOB API listening on %s", addr)
 	log.Fatal(http.ListenAndServe(addr, mux))
 }

@@ -162,10 +162,12 @@ func (h *SubmitHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Filename:  header.Filename,
 		SizeBytes: len(content),
 		SHA256:    hex.EncodeToString(sum[:]),
+		Code:      string(content),
 		Status:    "queued",
 		CreatedAt: now.Truncate(time.Second),
 	}
 	h.store.Create(sub, user.ID, labID, key, fingerprint)
+	_, _ = h.store.EnqueueJob(sub.ID)
 	writeSubmission(w, http.StatusCreated, sub)
 }
 

@@ -166,12 +166,28 @@ Each result must include supporting code evidence where applicable. The model do
 
 ### Usage and spending limit
 
-- Provider: To be determined.
-- Model: To be determined.
-- Spending cap: **USD 15 per calendar month**, set as a hard limit in the
+- **Provider:** Google AI / Gemini API
+- **Model:** `gemini-1.5-flash`
+- **Spending cap:** **USD 15 per calendar month**, set as a hard limit in the
   provider's billing console before the key is ever issued, and mirrored in
   `LLM_SPENDING_CAP_USD`. The key is never used without the cap in place.
   See `AI-LOG.md` for the dated decision record.
+
+### Cost calculation for 1 lab of 80 submissions (Arithmetic)
+
+- **Input tokens per submission:** ~800 tokens (statement ~150 tokens, constraint ~50 tokens, cleaned C++ code ~600 tokens).
+- **Output tokens per submission:** ~50 tokens (JSON schema: `constraint`, `verdict`, `evidence`).
+- **Unit Pricing (`gemini-1.5-flash`):**
+  - Prompt tokens: $0.075 / 1,000,000 tokens ($0.000075 / 1K tokens).
+  - Completion tokens: $0.30 / 1,000,000 tokens ($0.00030 / 1K tokens).
+- **Cost per single evaluation:**
+  $$\text{Cost} = \frac{800 \times \$0.075}{1,000,000} + \frac{50 \times \$0.30}{1,000,000} = \$0.000060 + \$0.000015 = \$0.000075 \text{ USD}$$
+- **Cost for 1 lab with 80 submissions (assuming 1 semantic constraint per submission):**
+  $$80 \times \$0.000075 = \mathbf{\$0.006} \text{ USD (less than 1 cent!)}$$
+- **Cost for 1 lab with 80 submissions (assuming 2 semantic constraints per submission):**
+  $$80 \times 2 \times \$0.000075 = \mathbf{\$0.012} \text{ USD (~1.2 cents)}$$
+- Note that constraints decided by Hard Rules cost **$0.00** (`model_skipped: hard_rule`).
+- A hard monthly budget cap of **$15.00** allows over 1,250 full 80-student lab evaluations.
 
 Unit tests must not make real LLM API calls. Use mocks or deterministic test responses instead.
 

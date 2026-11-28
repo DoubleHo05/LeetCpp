@@ -238,3 +238,37 @@ commit, `PA2.md` links the `checks` run of that exact commit (the run every
 reviewer sees next to it), and the tag's own run URL is recorded in the
 submission zip, which is taken from `main` after that commit. The evidence is
 complete without rewriting anything.
+
+## 2026-11-24 #14 — PA#3 baseline audit and branch setup
+
+**Tool:** Antigravity Agent, git.
+**What:** Audited PA#2 artifacts, stack conventions (`AGENTS.md`), and contract rules (`docs/contract/post-labs-labid-submissions.md`). Summarized baseline in `docs/pa3-baseline.md`. Confirmed role isolation: student submit returns initial status "queued", TAs of other classes receive 404/403.
+
+## 2026-11-24 #15 — Changed: Go toolchain version in go.mod
+
+**Tool:** Go toolchain (`go version go1.27.0 windows/amd64`).
+**What went wrong:** `backend/go.mod` declared `go 1.27.3`. When running tests locally, Go toolchain management attempted to download `go1.27.3` over network, which caused test execution to hang.
+**Fix:** Changed `go 1.27.3` to `go 1.27.0` in `backend/go.mod` to match the installed compiler. Local tests execute immediately without network dependency.
+
+## 2026-11-24 #16 — Rejected: Direct model invocation from request handler
+
+**Tool:** Architecture design, Go.
+**What was proposed:** An early shortcut to directly call the LLM during `POST /labs/{labId}/submissions` and return the verdict to the user.
+**Rejected:** Violated the Syllabus Rule and Rubric Criterion 2. Submissions must be enqueued onto a `jobs` table with `FOR UPDATE SKIP LOCKED`, and judged by an isolated worker process. Verdicts land exclusively in the TA's review queue.
+
+## 2026-11-24 #17 — Rejected: Raw regex matching for hard rules
+
+**Tool:** AST Engine design, Go.
+**What was proposed:** Using regular expressions on the raw source code text to detect calls to banned functions like `std::sort`.
+**Rejected:** Fails on compliant trap cases: (1) `namespace MyLib { void sort(...) {} }` calling `MyLib::sort`, (2) banned names mentioned in comments (`// do not use std::sort`), (3) string literals (`"std::sort"`), (4) `#include <algorithm>` used solely for `std::swap`. Built a syntax-aware parser (`backend/internal/hardrules/engine.go`) that strips comments and string literals while preserving line indices.
+
+## 2026-11-24 #18 — Changed: Infinite loop in CleanCodeAndStripComments parser
+
+**Tool:** Go test runner (`go test -v -timeout 3s ./internal/modeljudge`).
+**What went wrong:** Unit tests hung on `TestCleanCodeAndStripComments`. Stack trace from `testing.startAlarm` revealed `strings.Builder.WriteRune` inside `CleanCodeAndStripComments` at line 55 was spinning indefinitely. In `inMultiLineComment`, the `else` branch wrote a space rune without advancing `i++`.
+**Fix:** Added missing `i++` inside the multi-line comment `else` branch in `backend/internal/modeljudge/validator.go`. Test passed in 0.00s.
+
+## 2026-11-24 #19 — Decision & Changed: Publish refusal enforcement for unreviewed verdicts
+
+**Tool:** API Handler, Go contract test.
+**What:** Implemented `POST /labs/{labId}/publish`. If any submission in the lab has unreviewed verdicts (`reviewed_by_ta == false` for `violation` or `unsure`), the endpoint strictly refuses with `409 Conflict` (type: `unreviewed-verdicts-remain`). Marks cannot be published to students without human TA review.

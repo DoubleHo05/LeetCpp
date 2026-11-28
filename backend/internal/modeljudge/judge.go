@@ -1,0 +1,208 @@
+package modeljudge
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"time"
+
+	"github.com/DoubleHo05/LeetCpp/backend/internal/api"
+	"github.com/DoubleHo05/LeetCpp/backend/internal/hardrules"
+)
+
+const (
+	DefaultJudgeTimeout = 10 * time.Second
+)
+
+// SemanticJudge orchestrates hard rules first, then guarded LLM calls.
+type SemanticJudge struct {
+	hardEngine *hardrules.Engine
+	llmClient  LLMClient
+	store      api.Store
+	timeout    time.Duration
+}
+
+// NewSemanticJudge creates a new judge instance.
+func NewSemanticJudge(store api.Store, llmClient LLMClient, timeout time.Duration) *SemanticJudge {
+	if timeout <= 0 {
+		timeout = DefaultJudgeTimeout
+	}
+	return &SemanticJudge{
+		hardEngine: hardrules.NewEngine(),
+		llmClient:  llmClient,
+		store:      store,
+		timeout:    timeout,
+	}
+}
+
+// JudgeSubmission implements worker.Judge.
+func (j *SemanticJudge) JudgeSubmission(ctx context.Context, sub *api.Submission, constraints []*api.Constraint) ([]*api.Verdict, error) {
+	lab, _ := j.store.Lab(sub.LabID)
+	statement := ""
+	if lab != nil {
+		statement = lab.Statement
+	}
+
+	cleanedCode := CleanCodeAndStripComments(sub.Code)
+	modelOff := os.Getenv("MODEL_OFF") == "1"
+
+	var verdicts []*api.Verdict
+
+	for _, c := range constraints {
+		// 1. HARD RULES RUN FIRST (Syntax-aware check)
+		ruleRes, decidedByHardRule := j.hardEngine.EvaluateConstraint(sub.Code, c.Text)
+		if decidedByHardRule {
+			// Hard rule decided this constraint: model is NOT called!
+			v := &api.Verdict{
+				ID:           fmt.Sprintf("v-%s-%s", sub.ID, c.ID),
+				SubmissionID: sub.ID,
+				ConstraintID: c.ID,
+				Verdict:      ruleRes.Verdict,
+				Evidence:     ruleRes.Evidence,
+				ReviewedByTA: false,
+				CreatedAt:    time.Now().UTC(),
+			}
+			verdicts = append(verdicts, v)
+
+			// Record audit log entry showing model was skipped
+			_ = j.store.LogModelCall(&api.ModelCallLog{
+				ID:                fmt.Sprintf("log-%s-%s", sub.ID, c.ID),
+				SubmissionID:      sub.ID,
+				ConstraintID:      c.ID,
+				ProviderRequestID: "none",
+				ModelName:         "hard_rule_ast",
+				TokensIn:          0,
+				TokensOut:         0,
+				DurationMs:        0,
+				CostUSD:           0.0,
+				SkippedReason:     "model_skipped: hard_rule",
+				CreatedAt:         time.Now().UTC(),
+			})
+			continue
+		}
+
+		// 2. MODEL-OFF SWITCH: if MODEL_OFF=1, semantic constraints become "unsure" with 0 network calls
+		if modelOff {
+			v := &api.Verdict{
+				ID:           fmt.Sprintf("v-%s-%s", sub.ID, c.ID),
+				SubmissionID: sub.ID,
+				ConstraintID: c.ID,
+				Verdict:      "unsure",
+				Evidence:     nil,
+				ReviewedByTA: false,
+				CreatedAt:    time.Now().UTC(),
+			}
+			verdicts = append(verdicts, v)
+
+			_ = j.store.LogModelCall(&api.ModelCallLog{
+				ID:                fmt.Sprintf("log-%s-%s", sub.ID, c.ID),
+				SubmissionID:      sub.ID,
+				ConstraintID:      c.ID,
+				ProviderRequestID: "none",
+				ModelName:         "none",
+				TokensIn:          0,
+				TokensOut:         0,
+				DurationMs:        0,
+				CostUSD:           0.0,
+				SkippedReason:     "model_off: switch",
+				CreatedAt:         time.Now().UTC(),
+			})
+			continue
+		}
+
+		// 3. MODEL CALL WITH GUARDRAILS (Timeout, Schema, Evidence validation)
+		if j.llmClient == nil {
+			verdicts = append(verdicts, &api.Verdict{
+				ID:           fmt.Sprintf("v-%s-%s", sub.ID, c.ID),
+				SubmissionID: sub.ID,
+				ConstraintID: c.ID,
+				Verdict:      "unsure",
+				Evidence:     nil,
+				CreatedAt:    time.Now().UTC(),
+			})
+			continue
+		}
+
+		systemPrompt := `You are an automated code constraint reviewer for academic C++ programming assignments.
+You are evaluating whether a submitted C++ code satisfies a semantic constraint.
+You must return ONLY a JSON object adhering to this schema:
+{
+  "constraint": "<constraint_id>",
+  "verdict": "pass" | "violation" | "unsure",
+  "evidence": [
+    {"line": <1-based line number>, "text": "<exact code line text proving violation>"}
+  ]
+}
+Rules:
+- Never assign deductions or scores.
+- For verdict="pass", evidence must be an empty list [].
+- For verdict="violation", evidence must cite exact line numbers and code lines that prove the violation.
+- If uncertain, output verdict="unsure".`
+
+		userPrompt := fmt.Sprintf("Lab Statement:\n%s\n\nConstraint ID: %s\nConstraint Requirement: %s\n\nSubmitted C++ Code (Comments and identity stripped):\n%s",
+			statement, c.ID, c.Text, cleanedCode)
+
+		callCtx, cancel := context.WithTimeout(ctx, j.timeout)
+		resp, err := j.llmClient.Call(callCtx, systemPrompt, userPrompt)
+		cancel()
+
+		if err != nil {
+			// On timeout or API error, fallback to unsure
+			log.Printf("LLM call failed (timeout or network): %v -> fallback to unsure", err)
+			verdicts = append(verdicts, &api.Verdict{
+				ID:           fmt.Sprintf("v-%s-%s", sub.ID, c.ID),
+				SubmissionID: sub.ID,
+				ConstraintID: c.ID,
+				Verdict:      "unsure",
+				Evidence:     nil,
+				ReviewedByTA: false,
+				CreatedAt:    time.Now().UTC(),
+			})
+			_ = j.store.LogModelCall(&api.ModelCallLog{
+				ID:                fmt.Sprintf("log-%s-%s", sub.ID, c.ID),
+				SubmissionID:      sub.ID,
+				ConstraintID:      c.ID,
+				ProviderRequestID: "timeout-error",
+				ModelName:         "unknown",
+				TokensIn:          0,
+				TokensOut:         0,
+				DurationMs:        int(j.timeout.Milliseconds()),
+				CostUSD:           0.0,
+				SkippedReason:     fmt.Sprintf("model_error: %v", err),
+				CreatedAt:         time.Now().UTC(),
+			})
+			continue
+		}
+
+		// Validate raw output against schema and source code lines
+		verdictStr, validatedEvidence := ValidateModelOutput(resp.RawText, sub.Code, c.ID)
+
+		v := &api.Verdict{
+			ID:           fmt.Sprintf("v-%s-%s", sub.ID, c.ID),
+			SubmissionID: sub.ID,
+			ConstraintID: c.ID,
+			Verdict:      verdictStr,
+			Evidence:     validatedEvidence,
+			ReviewedByTA: false,
+			CreatedAt:    time.Now().UTC(),
+		}
+		verdicts = append(verdicts, v)
+
+		// Audit log real call metrics
+		_ = j.store.LogModelCall(&api.ModelCallLog{
+			ID:                fmt.Sprintf("log-%s-%s", sub.ID, c.ID),
+			SubmissionID:      sub.ID,
+			ConstraintID:      c.ID,
+			ProviderRequestID: resp.ProviderRequestID,
+			ModelName:         resp.ModelName,
+			TokensIn:          resp.TokensIn,
+			TokensOut:         resp.TokensOut,
+			DurationMs:        resp.DurationMs,
+			CostUSD:           resp.CostUSD,
+			CreatedAt:         time.Now().UTC(),
+		})
+	}
+
+	return verdicts, nil
+}

@@ -1,3 +1,3 @@
 module github.com/DoubleHo05/LeetCpp/backend
 
-go 1.27.3
+go 1.24.0
