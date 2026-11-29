@@ -87,3 +87,12 @@ Use existing project scripts and commands. Do not invent commands that are not c
 - Never commit `.env` files or secrets to the repository.
 - Never reorder the error-precedence list in `docs/contract/` in code alone —
   contract, implementation, and tests change together (AI-LOG.md 2026-10-31 #5).
+- Never edit files in the published evaluation archive, including the evaluator,
+  labels, statements, or solutions.
+- Never tune prompts or rules to published solution IDs or quote a published
+  solution as a fixture inside a prompt or rule.
+- Never relax an assertion or change a case or label to turn a failing check green.
+- Never present stubbed calls, absent provider request IDs, or an offline
+  evaluation as evidence of a real-model run.
+- Never let the Docker sandbox mount a host directory, use privileged mode, or
+  inherit a host environment file.

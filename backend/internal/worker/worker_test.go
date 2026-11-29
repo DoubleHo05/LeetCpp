@@ -6,7 +6,44 @@ import (
 	"time"
 
 	"github.com/DoubleHo05/LeetCpp/backend/internal/api"
+	"github.com/DoubleHo05/LeetCpp/backend/internal/sandbox"
 )
+
+type testRunner struct{ output string }
+
+func (r testRunner) Run(context.Context, string, string) (*sandbox.RunResult, error) {
+	return &sandbox.RunResult{Stdout: r.output}, nil
+}
+
+func TestWorkerJudgesConstraintsOnlyAfterPassingLabTests(t *testing.T) {
+	for _, tc := range []struct {
+		output, result string
+		verdicts       int
+	}{{"42\n", "accepted", 1}, {"0\n", "wrong_answer", 0}} {
+		t.Run(tc.result, func(t *testing.T) {
+			store := api.NewInMemoryStore()
+			expected := "42\n"
+			store.AddLab(&api.Lab{ID: "lab", TestCases: []api.TestCase{{Input: "21\n", ExpectedOutput: &expected}}})
+			store.AddConstraint(&api.Constraint{LabID: "lab", ID: "C1"})
+			store.Create(&api.Submission{ID: "sub", LabID: "lab", Status: "queued"}, "student", "lab", "key", "fingerprint")
+			if _, err := store.EnqueueJob("sub"); err != nil {
+				t.Fatal(err)
+			}
+			worker := NewWorker(store, &SimpleJudge{}, testRunner{output: tc.output}, time.Millisecond)
+			processed, err := worker.ProcessNextJob(context.Background())
+			if err != nil || !processed {
+				t.Fatalf("processed=%v, err=%v", processed, err)
+			}
+			submission, _ := store.GetSubmission("sub")
+			if submission.Status != "judged" || submission.Result != tc.result {
+				t.Fatalf("got %+v, want judged with %s", submission, tc.result)
+			}
+			if got := len(store.VerdictsForSubmission("sub")); got != tc.verdicts {
+				t.Fatalf("got %d verdicts, want %d", got, tc.verdicts)
+			}
+		})
+	}
+}
 
 func TestWorkerLifecycle_JudgedExactlyOnce(t *testing.T) {
 	store := api.NewInMemoryStore()
@@ -58,7 +95,7 @@ func TestWorkerLifecycle_JudgedExactlyOnce(t *testing.T) {
 	}
 
 	// 2. Start worker and process one job
-	w := NewWorker(store, nil, 10*time.Millisecond)
+	w := NewWorker(store, nil, nil, 10*time.Millisecond)
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 

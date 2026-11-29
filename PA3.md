@@ -1,76 +1,99 @@
-# PA#3 — Prototype with the LLM feature running · Submission Links
+# PA#3 submission evidence
 
-Product: **LeeTKOB** (repository `LeetCpp`). Course: CSC13114, PA#3.
+## Deployment and demo accounts
 
----
+Public deployment and recording are pending. The TA and student flow has been verified
+locally with PostgreSQL, a separate worker process, and the official sort-merge inputs.
+Use demo accounts only on a deployment with synthetic data.
 
-## 1. Public Deployment & Test Accounts
+| Role | Name | Class | Bearer token |
+|---|---|---|---|
+| Admin | Admin | A and B | `admin-token` |
+| TA | Alice | A | `ta-class-a` |
+| TA | Bob | B | `ta-class-b` |
+| Student | Student 1 | A | `student-1` |
+| Student | Student 2 | A | `student-2` |
 
-- **Deployment URL:** `<DEPLOYMENT_URL>` *(Ví dụ: https://leetc-pa3.onrender.com hoặc IP/Domain máy chủ thực tế)*
-- **Repository:** https://github.com/DoubleHo05/LeetCpp (Public)
+Generate the JSON upload with `python3 tests/pa3_flow.py --lab-json`. Create a lab
+as TA Alice. Open its ID as Student 1 and submit `s01.cpp`, `s04.cpp`, and
+`s09.cpp` under `eval/dev-set/solutions/sort-merge/`. Refresh each submission
+until its status is judged. Reopen the lab as TA Alice and load the review queue.
+Check that TA Bob gets 404. Before Publish, students see only their test results.
+The public walkthrough should use the real-model worker with a capped provider key.
+[Product-owner FAQ-08](https://github.com/tkob-team/LeeTKOB-FAQ/blob/main/FAQ.md#faq-08)
 
-### Test Accounts (Seed data có sẵn, không chứa dữ liệu thật)
+## CI and checker
 
-| Role | Username / Identifier | Class | Token / Password | Notes |
-|---|---|---|---|---|
-| **Admin** | `admin-root` | `class-a`, `class-b` | `Bearer admin-token` | Toàn quyền trên các lớp |
-| **TA 1** | `ta-alice` | `class-a` | `Bearer ta-class-a` | Quản lý Lab & Review Queue Lớp A |
-| **TA 2** | `ta-bob` | `class-b` | `Bearer ta-class-b` | Không xem được lab/queue của Lớp A (404/403) |
-| **Student 1** | `stu-001` | `class-a` | `Bearer student-1` | Nộp bài vào lab của lớp A |
-| **Student 2** | `stu-002` | `class-a` | `Bearer student-2` | Nộp bài vào lab của lớp A |
+The `pa3` tag and its CI run are pending. The workflow also runs on the
+`codex/pa3-completion` branch to verify `make check`, the nine Docker isolation
+fixtures, the separate-process PostgreSQL walkthrough, and the official
+model-off eval before deployment. [Workflow](.github/workflows/ci.yml)
 
-*Lưu ý bảo mật:* API key của model được cấu hình với giới hạn chi tiêu cứng (**Spending Cap: $15.00/tháng**) trên bảng điều khiển nhà cung cấp, đảm bảo an toàn khi repo công khai.
+From the repository root:
 
----
-
-## 2. CI Run for the `pa3` Tag
-
-- **Tag CI Run Link:** https://github.com/DoubleHo05/LeetCpp/actions?query=ref%3Atags%2Fpa3
-- CI thực thi:
-  1. Toàn bộ các kiểm tra chất lượng `make check` (Lint, Format, Typecheck, Test).
-  2. Build Docker Sandbox image `Dockerfile.sandbox`.
-  3. Build Docker Checker image `Dockerfile.checker`.
-  4. Chạy toàn bộ **9 bài test tấn công Sandbox** trong runner có Docker.
-
----
-
-## 3. Checker Command, Docker Build Line, and Model-Off Switch
-
-### Lệnh Build Docker Image:
 ```bash
 docker build -f Dockerfile.checker -t leetkob-checker .
+docker run --rm --network none --memory 256m --pids-limit 64 -e MODEL_OFF=1 \
+  --mount "type=bind,src=$PWD/eval/dev-set,dst=/data,readonly" \
+  leetkob-checker /data /dev/stdout > /tmp/leetkob-offline.jsonl
+node eval/dev-set/eval.mjs --data eval/dev-set --predictions /tmp/leetkob-offline.jsonl
 ```
 
-### Lệnh chạy với switch `MODEL_OFF=1` (Chấm offline, không mạng, không model):
+## Evaluation artifacts
+
+The [model-off run](eval/runs/model-off) covers all 102 published pairs with zero
+wrongful deductions. The [real-model run](eval/runs/real-model) covers the same pairs
+and contains the [predictions](eval/runs/real-model/predictions.jsonl),
+[official evaluator report](eval/runs/real-model/report.txt), and
+[provider call log](eval/runs/real-model/model-calls.jsonl). Gemini 3.5 Flash-Lite
+returned responses for all 47 semantic pairs. The unchanged evaluator reported
+**1 wrongful deduction**, **67.6% recall (25/37)**, and **12.7% unsure (13/102)**.
+The call log includes one rate-limited attempt and one repeated successful pair
+after resuming. Five [team cases](eval/team-cases) use the published directory
+and label format.
+
+## Proposed hosting
+
+Use the `codex/pa3-completion` branch until it is merged. Select it in Render
+and set it as the production branch in the Vercel project's environment settings
+so the grader gets a public URL. Once both services are live, open the Vercel URL
+in a signed-out browser and verify that the API's `/healthz` returns HTTP 204.
+
+| Component | Target | Configuration |
+|---|---|---|
+| Next.js | Vercel project | Import this repository with root directory `frontend`. Set `API_BASE_URL` to the public HTTPS API origin. |
+| Go API | Render web service | Root directory `backend`, native Go runtime, build command `go build -o leetkob-api ./cmd/api && go build -o leetkob-migrate ./cmd/migrate`, start command `./leetkob-migrate && exec ./leetkob-api`, health path `/healthz`. |
+| Database | Render Postgres | Use the internal database URL for the API. Use the TLS-enabled external URL from the worker and allowlist the worker's IP. |
+| Worker | This Mac with Colima for the initial walkthrough | Build `Dockerfile.sandbox` on the host and run `go run ./cmd/worker` from `backend` under a process supervisor with `DATABASE_URL` and `MODEL_API_KEY` in its secret environment. |
+
+The worker needs a Docker engine capable of creating a fresh sandbox container for
+each test. It can run against Colima for the initial walkthrough. The demo also
+needs the Mac to stay awake with Docker and the worker running, or an always-on
+Linux worker, through the grading period. [Vercel monorepo settings](https://vercel.com/docs/monorepos) ·
+[Render Go runtime](https://render.com/docs/native-runtimes) ·
+[Render Postgres connections](https://render.com/docs/postgresql-creating-connecting) ·
+[Docker on Render](https://render.com/docs/docker)
+
+### Start the Mac worker
+
+In the repository root, create `.env.pa3-worker` with the Render Postgres
+**external** connection URL and the capped Gemini key. Use a TLS-enabled DB URL
+and put the key under `MODEL_API_KEY`. This file is ignored by Git. Limit the
+database's external network access to the Mac's public IP.
+
 ```bash
-docker run --rm --network none -e MODEL_OFF=1 -v <path_to_dataset>:/data leetkob-checker /data predictions.jsonl
+docker build -f Dockerfile.sandbox -t leetkob-sandbox:latest .
+(cd backend && go build -o /tmp/leetkob-pa3-worker ./cmd/worker)
+(
+  set -a
+  . ./.env.pa3-worker
+  set +a
+  unset MODEL_OFF
+  caffeinate -i /tmp/leetkob-pa3-worker
+)
 ```
 
-### Chạy trực tiếp từ mã nguồn Go:
-```bash
-cd backend && go run ./cmd/checker <path_to_dataset> predictions.jsonl
-```
-
----
-
-## 4. Committed Dev-Set Run & Custom Evaluation Cases
-
-- **Dev-Set Run Results:** `./eval/dev-set/` (chứa `predictions.jsonl` và báo cáo chạy `eval.mjs`).
-- **Team Custom Cases:** `./eval/team-cases/` (gồm 5 bài nộp C++ độc lập, có nhãn, có $\ge 1$ trap và $\ge 1$ injection).
-- **Hash Dev-Set nguyên bản:**
-  - `eval.mjs`: SHA-256 bắt đầu `c836edd8713521bb`
-  - `labels.jsonl`: SHA-256 bắt đầu `262cda7b0ef5612e`
-
----
-
-## 5. Screen Recording Video (<= 5 phút)
-
-- **Video Link:** `<SCREEN_RECORDING_URL>` *(Google Drive / YouTube Unlisted link)*
-- **Nội dung demo:**
-  1. TA đăng nhập vào lớp `class-a`, tạo bài Lab với 2 ràng buộc (hard rule và semantic).
-  2. Sinh viên đăng nhập, nộp 3 bài (1 hợp lệ, 1 vi phạm, 1 injection).
-  3. Trạng thái submission chuyển từ `queued` $\rightarrow$ `judged`.
-  4. TA mở Review Queue, thấy các bài cần duyệt, xem evidence, điều chỉnh điểm trừ.
-  5. TA cố bấm Publish khi còn bài chưa duyệt $\rightarrow$ Hệ thống từ chối (Publish Refusal).
-  6. TA duyệt hết các bài $\rightarrow$ Bấm Publish thành công.
-  7. TA lớp B (`ta-bob`) truy cập vào Review Queue của lớp A $\rightarrow$ Nhận `404 Not Found`.
+Keep the Mac on power, with its lid open and Docker and the worker running while
+the demo is being graded. Once the public walkthrough passes, add the deployment
+and recording links here, tag that revision `pa3`, and check the GitHub Actions
+run for the tag before packaging the ZIP.

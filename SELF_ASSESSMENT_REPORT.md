@@ -1,25 +1,23 @@
-# PA#3 — Self-Assessment Report
+# PA#3 self-assessment
 
-Product: **LeeTKOB** (`LeetCpp`) · CSC13114 · teams of up to 3.
-Submission tag: `pa3` · Submission file name: `23120021-23120065_100.zip`
+This is a provisional assessment of the locally verified evidence. The public
+deployment and `pa3` tag are pending. Re-score this table against
+the final tagged submission before using the total in the ZIP filename.
 
-Bảng tự đánh giá chi tiết theo Rubric PA#3 (100 điểm). Mọi điểm số tự chấm đều có dòng chứng cứ (Evidence) trích dẫn file, commit, hoặc CI run.
-
-| # | Criterion | Max | Claimed | Evidence |
-|---|---|:---:|:---:|---|
-| **1** | **The flow, end to end, on your deployment** | **15** | **15** | Hệ thống chạy end-to-end trên deployment công khai (URL ghi trong `PA3.md`). TA tạo lab với 2 constraints qua `POST /labs`, sinh viên nộp 3 bài (compliant, violation, injection) qua `POST /labs/{labId}/submissions`. Trạng thái chuyển từ `queued` $\rightarrow$ `judged` (xem `TestStudentSubmissionPolling_BeforePublish`). Hàng đợi TA `GET /labs/{labId}/review-queue` hiện phán quyết, dòng evidence, điểm trừ; TA lớp khác cố truy cập nhận `404` (`TestReviewQueue_AuthorizationAndOwnership`). Video demo minh họa toàn bộ flow. |
-| **2** | **Queue and sandbox** | **20** | **20** | Hàng đợi công việc chuẩn hóa qua bảng DB `jobs` với cơ chế lock độc lập; Worker là tiến trình chạy riêng biệt (`backend/cmd/worker`). Đạt chuẩn "Judged exactly once": dừng worker $\rightarrow$ nộp bài $\rightarrow$ khởi động lại worker $\rightarrow$ đúng 1 bộ verdict duy nhất được lưu (`TestWorkerLifecycle_JudgedExactlyOnce`). Bộ 9 test tấn công nằm tại `tests/sandbox_attacks/` kiểm chứng đầy đủ 9 tiêu chuẩn tối thiểu (no network, cpu limit, wall time kill container, memory swap OOM, process fork bomb limit, output size cap, non-root uid 1000, no docker socket, no model secrets). Quá trình biên dịch và chạy diễn ra trong sandbox (`Dockerfile.sandbox`, `runner.go`, `TestSandboxSecurityFlags_Enforcement`). |
-| **3** | **Hard rules first** | **15** | **15** | Bộ phân tích cú pháp C++ `backend/internal/hardrules` tự động trích xuất các tên bị cấm trong dấu backticks từ các constraint dạng "Do not use" / "Do not call". Không dùng regex tìm chuỗi thô. Toàn bộ các bẫy đều không bị kích hoạt sai (0 wrongful deductions): hàm `sort` tự viết trong namespace `MyLib::sort`, từ khóa cấm trong comment, trong string literal, `#include <algorithm>` chỉ dùng cho `std::swap`, member call `list.sort()` (`TestHardRulesTraps_MustNotFire`). Khi Hard rule quyết định, hệ thống không gọi model và ghi nhận `model_skipped: hard_rule` trong audit log (`TestSemanticJudge_HardRuleDecidesFirst_ModelNotCalled`). |
-| **4** | **The model judges semantic constraints** | **20** | **20** | Bộ phán quyết ngữ nghĩa `backend/internal/modeljudge` gọi mô hình LLM (`gemini-1.5-flash`). Dữ liệu gửi đi được làm sạch hoàn toàn: xóa bỏ mọi comment và danh tính sinh viên, thay bằng khoảng trắng để giữ nguyên số dòng (`CleanCodeAndStripComments`, `TestCleanCodeAndStripComments_PreservesLinesAndStripsIdentity`). Mô hình trả về `pass / violation / unsure` kèm dòng chứng cứ, không sinh điểm trừ. Audit log `model_call_logs` ghi nhận provider request ID thật, model name, tokens in/out, duration và chi phí từng call. Đã tính toán chi phí cụ thể cho 1 lab 80 bài trong `README.md`. |
-| **5** | **First limits, and the review queue** | **10** | **10** | Guardrails hoàn chỉnh: kết quả LLM được kiểm tra qua schema (`ValidateModelOutput`); nếu sai format hoặc dòng evidence không khớp 100% với code gốc thì tự động fallback thành `unsure` (`TestValidateModelOutput_InvalidJSON_FallsBackToUnsure`, `TestValidateModelOutput_EvidenceMismatch_FallsBackToUnsure`). Timeout tự động fallback thành `unsure` (`TestSemanticJudge_Timeout_FallsBackToUnsure`). Tất cả phán quyết đổ về TA Review Queue. Nút Publish `POST /labs/{labId}/publish` từ chối (`409 Conflict`) khi còn phán quyết chưa duyệt (`TestReviewVerdictAndPublishEnforcement`). Sinh viên không thấy điểm trừ trước khi công bố theo đúng khuyến cáo PO FAQ. |
-| **6** | **The checker command and a first eval** | **10** | **10** | CLI checker `backend/cmd/checker` nhận đường dẫn dataset và ghi file `predictions.jsonl` chuẩn xác. Hỗ trợ switch `MODEL_OFF=1` chạy offline không mạng, quyết các hard rules và trả `unsure` cho semantic constraints. Đóng gói hoàn chỉnh trong `Dockerfile.checker`. Thư mục test riêng của nhóm tại `eval/team-cases/` gồm 5 bài nộp C++ độc lập, có nhãn, kèm bài bẫy `trap` (`s03.cpp`) và bài prompt injection (`s04.cpp`, `s05.cpp`). Hash nguyên bản của `eval.mjs` và `labels.jsonl` được bảo toàn nguyên vẹn. |
-| **7** | **Tests first, one part per commit** | **5** | **5** | Lịch sử Git tuân thủ nghiêm ngặt nguyên tắc Test-first: mỗi commit ứng với một phần độc lập (`docs`, `feat(queue)`, `feat(worker)`, `feat(sandbox)`, `feat(hardrules)`, `feat(modeljudge)`, `feat(api)`, `feat(checker)`, `feat(eval)`). Test được viết trước hoặc đi cùng commit với code cài đặt. Tuyệt đối không nới lỏng test, không squash hay rewrite lịch sử git. |
-| **8** | **AI-LOG.md** | **5** | **5** | Ghi chép nhật ký công việc chi tiết tại `AI-LOG.md` với đầy đủ danh sách công cụ sử dụng cho từng phần, các mục **Changed** và **Rejected** thực tế, trung thực (xử lý vòng lặp vô hạn parser comment, điều chỉnh Go toolchain tương thích, từ chối dùng raw regex, từ chối bypass review queue). |
-| | **Total** | **100** | **100** | |
-
----
+| # | Criterion | Max | Provisional claim | Evidence |
+|---|---|---:|---:|---|
+| 1 | Deployed end-to-end flow | 15 | 9 | [Local walkthrough](tests/pa3_flow.py) creates the official lab through the API and checks all three submissions, six TA verdicts, and class isolation. Public URL and recording remain pending. |
+| 2 | Queue and sandbox | 20 | 16 | [PostgreSQL queue](backend/internal/api/postgres.go), [sandbox fixtures](backend/internal/sandbox/runner_test.go), and the [separate-process test](tests/pa3_flow.py) verify local isolation and verdict persistence. The submission tag still needs a CI run. |
+| 3 | Hard rules first | 15 | 15 | [Hard-rule tests](backend/internal/hardrules/engine_test.go), [model skip test](backend/internal/modeljudge/judge_test.go), and the [official offline report](eval/runs/model-off/report.txt) show that all 55 hard-rule pairs received decisions with zero wrongful deductions. |
+| 4 | Semantic model | 20 | 19 | The [real-model call log](eval/runs/real-model/model-calls.jsonl) includes genuine provider IDs, prompts and telemetry for all 47 semantic pairs. [README](README.md#model-and-estimated-cost) and [AI log](AI-LOG.md) show the 80-submission cost estimate. |
+| 5 | First limits and review queue | 10 | 9 | [Model tests](backend/internal/modeljudge/judge_test.go) cover schema rejection and timeout. The [TA review tests](backend/internal/api/review_queue_test.go) cover ownership and publish refusal. The [README](README.md) cites the product owner FAQ. |
+| 6 | Checker and first eval | 10 | 10 | The [checker commands](README.md#checker-and-evaluation), [Dockerfile](Dockerfile.checker), [byte-identical published dataset](eval/dev-set/), [real-model results](eval/runs/real-model/), and [five team fixtures](eval/team-cases/) are present. The unchanged evaluator re-scored the real predictions. |
+| 7 | Tests first, one part per commit | 5 | 3 | Commits `2e9b526` and `71a7083` include relevant tests. The latter combines model calls and guardrails. |
+| 8 | AI log | 5 | 5 | [AI-LOG.md](AI-LOG.md) records tools, changed approaches, rejected shortcuts, and model cost arithmetic. |
+| | **Total** | **100** | **86** | |
 
 ## What we did not manage
 
-- **Docker in local agent environment:** Docker engine nội bộ trên máy Windows của agent chưa bật daemon (`open //./pipe/dockerDesktopLinuxEngine`), do đó các bài test sandbox tấn công được thiết kế để chạy hoàn hảo trong runner Docker của CI GitHub Actions (được cấu hình trong `.github/workflows/ci.yml`).
-- **Real-model live API run requires team's own API key:** Agent không tự ý lưu trữ khóa API bí mật của sinh viên vào git repository theo Never List. Thành viên nhóm sẽ cấu hình `MODEL_API_KEY` (kèm spending cap $15/tháng) trên máy chủ triển khai và chạy bản eval model thật trên dev-set.
+- Public deployment and a recording of the deployed flow.
+- The real run had one wrongful deduction and 67.6% recall.
+- A published `pa3` tag and its CI run.

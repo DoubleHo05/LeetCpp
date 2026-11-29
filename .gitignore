@@ -15,3 +15,6 @@ build/
 # Go
 *.exe
 *.test
+
+# Python integration test cache
+__pycache__/

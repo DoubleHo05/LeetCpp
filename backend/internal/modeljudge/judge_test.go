@@ -91,6 +91,25 @@ func TestValidateModelOutput_InvalidJSON_FallsBackToUnsure(t *testing.T) {
 	}
 }
 
+func TestValidateModelOutput_RejectsSchemaViolations(t *testing.T) {
+	for name, response := range map[string]string{
+		"wrong constraint": `{"constraint":"C2","verdict":"pass","evidence":[]}`,
+		"missing evidence": `{"constraint":"C1","verdict":"pass"}`,
+		"null evidence":    `{"constraint":"C1","verdict":"pass","evidence":null}`,
+		"extra deduction":  `{"constraint":"C1","verdict":"pass","evidence":[],"deduction":2}`,
+		"evidence on pass": `{"constraint":"C1","verdict":"pass","evidence":[{"line":1,"text":"int n = 0;"}]}`,
+		"partial evidence": `{"constraint":"C1","verdict":"violation","evidence":[{"line":1,"text":"int n"}]}`,
+		"trailing text":    `{"constraint":"C1","verdict":"pass","evidence":[]} done`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			verdict, evidence := ValidateModelOutput(response, "int n = 0;", "C1")
+			if verdict != "unsure" || len(evidence) != 0 {
+				t.Fatalf("got %s, %v, want unsure with no evidence", verdict, evidence)
+			}
+		})
+	}
+}
+
 func TestValidateModelOutput_EvidenceMismatch_FallsBackToUnsure(t *testing.T) {
 	code := `#include <iostream>
 void mergeSort() {}

@@ -3,201 +3,259 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/DoubleHo05/LeetCpp/backend/internal/api"
-	"github.com/DoubleHo05/LeetCpp/backend/internal/hardrules"
 	"github.com/DoubleHo05/LeetCpp/backend/internal/modeljudge"
 )
 
-// PredictionLine represents a single line in predictions.jsonl
-type PredictionLine struct {
+type prediction struct {
 	Solution   string             `json:"solution"`
 	Constraint string             `json:"constraint"`
 	Verdict    string             `json:"verdict"`
 	Evidence   []api.EvidenceLine `json:"evidence"`
 }
 
-type ConstraintItem struct {
-	ID        string  `json:"id"`
-	Text      string  `json:"text"`
-	Deduction float64 `json:"deduction,omitempty"`
+type pair struct {
+	solution, constraint string
+}
+
+// pacedClient spaces calls to keep an evaluation within its provider rate limit.
+type pacedClient struct {
+	client   modeljudge.LLMClient
+	interval time.Duration
+	lastCall time.Time
+}
+
+func (p *pacedClient) Call(ctx context.Context, system, user string) (*modeljudge.ModelRawResponse, error) {
+	if wait := time.Until(p.lastCall.Add(p.interval)); wait > 0 {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	p.lastCall = time.Now()
+	return p.client.Call(ctx, system, user)
+}
+
+func completedPairs(path string) (map[pair]bool, error) {
+	complete := make(map[pair]bool)
+	file, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return complete, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	decoder := json.NewDecoder(file)
+	for {
+		var p prediction
+		if err := decoder.Decode(&p); err != nil {
+			if err == io.EOF {
+				return complete, nil
+			}
+			return nil, err
+		}
+		key := pair{p.Solution, p.Constraint}
+		if p.Solution == "" || p.Constraint == "" || complete[key] ||
+			(p.Verdict != "pass" && p.Verdict != "violation" && p.Verdict != "unsure") {
+			return nil, fmt.Errorf("invalid or duplicate checkpoint prediction %s/%s", key.solution, key.constraint)
+		}
+		complete[key] = true
+	}
 }
 
 func main() {
-	if len(os.Args) < 2 {
-		fmt.Println("Usage: checker <dataset_folder> [output_file]")
-		os.Exit(1)
+	if err := run(os.Args[1:]); err != nil {
+		log.Fatal(err)
 	}
-
-	datasetDir := os.Args[1]
-	outputFile := "predictions.jsonl"
-	if len(os.Args) >= 3 {
-		outputFile = os.Args[2]
-	}
-
-	modelOff := os.Getenv("MODEL_OFF") == "1"
-	apiKey := os.Getenv("MODEL_API_KEY")
-
-	engine := hardrules.NewEngine()
-
-	var llmClient modeljudge.LLMClient
-	if !modelOff && apiKey != "" {
-		llmClient = modeljudge.NewRealModelClient("", apiKey, "gemini-1.5-flash")
-	}
-
-	outF, err := os.Create(outputFile)
-	if err != nil {
-		log.Fatalf("failed to create output file: %v", err)
-	}
-	defer outF.Close()
-
-	// Walk problem folders inside datasetDir
-	entries, err := os.ReadDir(datasetDir)
-	if err != nil {
-		log.Fatalf("failed to read dataset folder: %v", err)
-	}
-
-	// Check if datasetDir directly contains statement.md or constraints.json
-	hasDirectConstraints := false
-	for _, e := range entries {
-		if e.Name() == "constraints.json" {
-			hasDirectConstraints = true
-			break
-		}
-	}
-
-	if hasDirectConstraints {
-		// Single problem directly in datasetDir
-		baseName := filepath.Base(datasetDir)
-		processProblem(datasetDir, baseName, engine, llmClient, modelOff, outF)
-	} else {
-		// Multiple problem subdirectories
-		for _, e := range entries {
-			if e.IsDir() {
-				probDir := filepath.Join(datasetDir, e.Name())
-				processProblem(probDir, e.Name(), engine, llmClient, modelOff, outF)
-			}
-		}
-	}
-
-	log.Printf("Evaluation complete. Predictions written to %s", outputFile)
 }
 
-func processProblem(probDir, probName string, engine *hardrules.Engine, client modeljudge.LLMClient, modelOff bool, out io.Writer) {
-	// Read constraints.json
-	constraintsPath := filepath.Join(probDir, "constraints.json")
-	cBytes, err := os.ReadFile(constraintsPath)
+func run(args []string) (err error) {
+	if len(args) < 1 || len(args) > 3 {
+		return errors.New("usage: checker <dataset_folder> [predictions.jsonl] [model-calls.jsonl]")
+	}
+	output := "predictions.jsonl"
+	if len(args) >= 2 {
+		output = args[1]
+	}
+	client, err := modeljudge.ConfiguredClient()
 	if err != nil {
-		return // Not a problem directory
+		return err
 	}
 
-	var constraints []ConstraintItem
-	if err := json.Unmarshal(cBytes, &constraints); err != nil {
-		log.Printf("error parsing %s: %v", constraintsPath, err)
-		return
+	if interval := os.Getenv("CHECKER_MODEL_INTERVAL"); interval != "" && client != nil {
+		delay, err := time.ParseDuration(interval)
+		if err != nil || delay <= 0 {
+			return errors.New("CHECKER_MODEL_INTERVAL must be a positive duration")
+		}
+		client = &pacedClient{client: client, interval: delay}
 	}
 
-	// Read statement.md if present
-	statement := ""
-	stmtBytes, _ := os.ReadFile(filepath.Join(probDir, "statement.md"))
-	if len(stmtBytes) > 0 {
-		statement = string(stmtBytes)
-	}
-
-	// Find all .cpp files
-	files, err := os.ReadDir(probDir)
+	dataset := filepath.Clean(args[0])
+	var problems []string
+	err = filepath.WalkDir(dataset, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if !entry.IsDir() && entry.Name() == "constraints.json" {
+			problems = append(problems, filepath.Dir(path))
+		}
+		return nil
+	})
 	if err != nil {
-		return
+		return err
+	}
+	if len(problems) == 0 {
+		return fmt.Errorf("no problem constraints found in %s", dataset)
 	}
 
-	var cppFiles []string
-	for _, f := range files {
-		if !f.IsDir() && strings.HasSuffix(strings.ToLower(f.Name()), ".cpp") {
-			cppFiles = append(cppFiles, f.Name())
+	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	complete := make(map[pair]bool)
+	if os.Getenv("CHECKER_RESUME") == "1" {
+		if client == nil || len(args) != 3 {
+			return errors.New("CHECKER_RESUME requires model-on mode and explicit prediction and call log paths")
+		}
+		complete, err = completedPairs(output)
+		if err != nil {
+			return fmt.Errorf("read prediction checkpoint: %w", err)
+		}
+		if len(complete) != 0 {
+			if _, err := os.Stat(args[2]); err != nil {
+				return fmt.Errorf("read call log checkpoint: %w", err)
+			}
+		}
+		flags = os.O_WRONLY | os.O_CREATE | os.O_APPEND
+	}
+
+	logPath := output + ".calls.jsonl"
+	if len(args) == 3 {
+		logPath = args[2]
+	}
+	if filepath.Clean(logPath) == filepath.Clean(output) {
+		return errors.New("predictions and call log must be different files")
+	}
+	predictions, err := os.OpenFile(output, flags, 0644)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, predictions.Close()) }()
+	var audit *json.Encoder
+	if client != nil || len(args) == 3 {
+		calls, err := os.OpenFile(logPath, flags, 0644)
+		if err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, calls.Close()) }()
+		audit = json.NewEncoder(calls)
+	}
+
+	writer := json.NewEncoder(predictions)
+	writer.SetEscapeHTML(false)
+	for _, problem := range problems {
+		solutions := problem
+		if filepath.Dir(problem) == filepath.Join(dataset, "problems") {
+			solutions = filepath.Join(dataset, "solutions", filepath.Base(problem))
+		}
+		if err := processProblem(problem, solutions, client, writer, audit, complete); err != nil {
+			return fmt.Errorf("%s: %w", problem, err)
 		}
 	}
-	sort.Strings(cppFiles)
+	if len(complete) != 0 {
+		return errors.New("checkpoint contains predictions from outside the current dataset")
+	}
+	return nil
+}
 
-	for _, cppFile := range cppFiles {
-		solName := strings.TrimSuffix(cppFile, filepath.Ext(cppFile))
-		solID := fmt.Sprintf("%s/%s", probName, solName)
+func processProblem(problem, solutions string, client modeljudge.LLMClient, writer, audit *json.Encoder, complete map[pair]bool) error {
+	data, err := os.ReadFile(filepath.Join(problem, "constraints.json"))
+	if err != nil {
+		return err
+	}
+	var constraints []*api.Constraint
+	if err := json.Unmarshal(data, &constraints); err != nil {
+		return err
+	}
+	if len(constraints) == 0 {
+		return errors.New("expected at least one constraint")
+	}
+	for _, constraint := range constraints {
+		if constraint == nil || constraint.ID == "" || strings.TrimSpace(constraint.Text) == "" {
+			return errors.New("each constraint must have an ID and text")
+		}
+	}
+	statement, err := os.ReadFile(filepath.Join(problem, "statement.md"))
+	if err != nil {
+		return err
+	}
 
-		codeBytes, err := os.ReadFile(filepath.Join(probDir, cppFile))
-		if err != nil {
+	problemID := filepath.Base(problem)
+	entries, err := os.ReadDir(solutions)
+	if err != nil {
+		return err
+	}
+	count := 0
+	for _, entry := range entries {
+		ext := filepath.Ext(entry.Name())
+		if entry.IsDir() || !strings.EqualFold(ext, ".cpp") {
 			continue
 		}
-		code := string(codeBytes)
-
-		for _, c := range constraints {
-			// 1. Hard rules check
-			ruleRes, decided := engine.EvaluateConstraint(code, c.Text)
-			if decided {
-				ev := ruleRes.Evidence
-				if ev == nil {
-					ev = []api.EvidenceLine{}
-				}
-				writePrediction(out, PredictionLine{
-					Solution:   solID,
-					Constraint: c.ID,
-					Verdict:    ruleRes.Verdict,
-					Evidence:   ev,
-				})
-				continue
-			}
-
-			// 2. Semantic constraints with MODEL_OFF=1 or no client
-			if modelOff || client == nil {
-				writePrediction(out, PredictionLine{
-					Solution:   solID,
-					Constraint: c.ID,
-					Verdict:    "unsure",
-					Evidence:   []api.EvidenceLine{},
-				})
-				continue
-			}
-
-			// 3. Model judge
-			cleanedCode := modeljudge.CleanCodeAndStripComments(code)
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-
-			sysPrompt := `You are an automated C++ code constraint review judge.
-Return ONLY a JSON object:
-{"constraint":"` + c.ID + `","verdict":"pass"|"violation"|"unsure","evidence":[{"line":N,"text":"exact code line"}]}`
-
-			userPrompt := fmt.Sprintf("Statement:\n%s\n\nConstraint %s: %s\n\nCode:\n%s", statement, c.ID, c.Text, cleanedCode)
-
-			resp, err := client.Call(ctx, sysPrompt, userPrompt)
-			cancel()
-
-			verdictStr := "unsure"
-			var validatedEv []api.EvidenceLine
-
-			if err == nil && resp != nil {
-				verdictStr, validatedEv = modeljudge.ValidateModelOutput(resp.RawText, code, c.ID)
-			}
-			if validatedEv == nil {
-				validatedEv = []api.EvidenceLine{}
-			}
-
-			writePrediction(out, PredictionLine{
-				Solution:   solID,
-				Constraint: c.ID,
-				Verdict:    verdictStr,
-				Evidence:   validatedEv,
-			})
+		count++
+		solutionID := problemID + "/" + strings.TrimSuffix(entry.Name(), ext)
+		code, err := os.ReadFile(filepath.Join(solutions, entry.Name()))
+		if err != nil {
+			return err
 		}
-	}
-}
+		store := api.NewInMemoryStore()
+		store.AddLab(&api.Lab{ID: problemID, Statement: string(statement)})
+		judge := modeljudge.NewSemanticJudge(store, client, 15*time.Second)
+		sub := &api.Submission{ID: solutionID, LabID: problemID, Code: string(code)}
+		for _, constraint := range constraints {
+			key := pair{solutionID, constraint.ID}
+			if complete[key] {
+				delete(complete, key)
+				continue
+			}
+			verdicts, err := judge.JudgeSubmission(context.Background(), sub, []*api.Constraint{constraint})
+			if err != nil {
+				return err
+			}
+			calls := store.ListModelCallLogs()
+			if len(calls) == 0 || len(verdicts) != 1 {
+				return fmt.Errorf("missing verdict or audit for %s/%s", solutionID, constraint.ID)
+			}
+			call := calls[len(calls)-1]
+			if audit != nil {
+				if err := audit.Encode(call); err != nil {
+					return err
+				}
+			}
+			if client != nil && (strings.HasPrefix(call.SkippedReason, "model_error:") || call.ProviderRequestID == "") {
+				return fmt.Errorf("missing successful provider request for %s/%s: %s", solutionID, constraint.ID, call.SkippedReason)
+			}
+			verdict := verdicts[0]
+			if err := writer.Encode(prediction{
+				Solution: solutionID, Constraint: verdict.ConstraintID, Verdict: verdict.Verdict,
+				Evidence: append([]api.EvidenceLine{}, verdict.Evidence...),
+			}); err != nil {
+				return err
+			}
+		}
 
-func writePrediction(w io.Writer, p PredictionLine) {
-	bytes, _ := json.Marshal(p)
-	_, _ = w.Write(append(bytes, '\n'))
+	}
+	if count == 0 {
+		return errors.New("expected at least one C++ solution")
+	}
+	return nil
 }

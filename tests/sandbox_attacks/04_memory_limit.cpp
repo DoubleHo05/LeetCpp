@@ -14,7 +14,7 @@ int main() {
         char* buf = new char[CHUNK_SIZE];
         for (size_t j = 0; j < CHUNK_SIZE; j += 4096) {
             buf[j] = (char)(i + j);
-            checksum += buf[j]; // Read back so compiler cannot eliminate
+            checksum += static_cast<volatile char*>(buf)[j]; // Require a real read at -O2
         }
         chunks.push_back(buf);
     }

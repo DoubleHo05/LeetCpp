@@ -118,14 +118,7 @@ func (h *SubmitHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	fingerprint := fingerprint(header.Filename, content)
-	if prevFP, prevSub, found := h.store.FindIdempotent(user.ID, labID, key); found {
-		if prevFP == fingerprint {
-			w.Header().Set("Idempotency-Replayed", "true")
-			writeSubmission(w, http.StatusOK, prevSub)
-			return
-		}
-		writeProblem(w, r, http.StatusConflict, "idempotency-key-reused", "Idempotency-Key Reused",
-			"this Idempotency-Key was already used with a different payload")
+	if h.replay(w, r, user.ID, labID, key, fingerprint) {
 		return
 	}
 
@@ -166,9 +159,38 @@ func (h *SubmitHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Status:    "queued",
 		CreatedAt: now.Truncate(time.Second),
 	}
-	h.store.Create(sub, user.ID, labID, key, fingerprint)
-	_, _ = h.store.EnqueueJob(sub.ID)
+	created, err := h.store.CreateAndEnqueue(sub, key, fingerprint)
+	if errors.Is(err, errLabPublished) {
+		if !h.replay(w, r, user.ID, labID, key, fingerprint) {
+			writeProblem(w, r, http.StatusConflict, "submission-window-closed", "Submission Window Closed", "the lab has been published")
+		}
+		return
+	}
+	if err != nil {
+		writeProblem(w, r, http.StatusServiceUnavailable, "submission-unavailable", "Submission Unavailable", "could not queue submission")
+		return
+	}
+	if !created {
+		if !h.replay(w, r, user.ID, labID, key, fingerprint) {
+			writeProblem(w, r, http.StatusServiceUnavailable, "submission-unavailable", "Submission Unavailable", "could not replay submission")
+		}
+		return
+	}
 	writeSubmission(w, http.StatusCreated, sub)
+}
+
+func (h *SubmitHandler) replay(w http.ResponseWriter, r *http.Request, studentID, labID, key, fingerprint string) bool {
+	if prevFP, prevSub, found := h.store.FindIdempotent(studentID, labID, key); found {
+		if prevFP == fingerprint {
+			w.Header().Set("Idempotency-Replayed", "true")
+			writeSubmission(w, http.StatusOK, prevSub)
+			return true
+		}
+		writeProblem(w, r, http.StatusConflict, "idempotency-key-reused", "Idempotency-Key Reused",
+			"this Idempotency-Key was already used with a different payload")
+		return true
+	}
+	return false
 }
 
 func writeSubmission(w http.ResponseWriter, status int, sub *Submission) {

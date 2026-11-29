@@ -184,3 +184,24 @@ int main() {
 		t.Errorf("evidence text mismatch: %q", res.Evidence[0].Text)
 	}
 }
+
+func TestQualifiedCallsAndImports(t *testing.T) {
+	engine := NewEngine()
+	for _, tc := range []struct {
+		name, source, want string
+	}{
+		{"formatting", "std ::\n sort\n (a, b);", "violation"},
+		{"using declaration", "using std::sort;\nsort(a, b);", "violation"},
+		{"different namespace", "other::std::sort(a, b);", "pass"},
+		{"own function with using directive", "using namespace std; namespace app { void sort(int n) {} void f() { sort(5); } } app::sort(5);", "pass"},
+		{"multiple calls", "other::std::sort(a, b); std::sort(a, b);", "violation"},
+		{"custom raw string", `auto msg = R"delim(" std::sort(a, b);)delim";`, "pass"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, decided := engine.EvaluateConstraint(tc.source, "Do not use `std::sort`")
+			if !decided || result.Verdict != tc.want {
+				t.Fatalf("got %v, %t, want %s", result, decided, tc.want)
+			}
+		})
+	}
+}

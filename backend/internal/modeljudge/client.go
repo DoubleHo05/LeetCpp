@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
+	"net/url"
+	"os"
+	"strings"
 	"time"
 )
 
@@ -47,7 +49,24 @@ func (f *FakeModelClient) Call(ctx context.Context, systemPrompt, userPrompt str
 	}, nil
 }
 
-// RealModelClient implements HTTP calls to an LLM API provider (Gemini / OpenAI).
+const DefaultModel = "gemini-3.5-flash-lite"
+
+// ConfiguredClient uses the server-side API key and never substitutes a fake model.
+func ConfiguredClient() (LLMClient, error) {
+	if os.Getenv("MODEL_OFF") == "1" {
+		return nil, nil
+	}
+	key := os.Getenv("MODEL_API_KEY")
+	if key == "" {
+		key = os.Getenv("LLM_API_KEY")
+	}
+	if key == "" {
+		return nil, errors.New("set MODEL_API_KEY or use MODEL_OFF=1")
+	}
+	return NewRealModelClient("", key, DefaultModel), nil
+}
+
+// RealModelClient sends generation requests to the Gemini API.
 type RealModelClient struct {
 	Endpoint string
 	APIKey   string
@@ -57,11 +76,11 @@ type RealModelClient struct {
 
 // NewRealModelClient creates a real LLM API client.
 func NewRealModelClient(endpoint, apiKey, model string) *RealModelClient {
-	if endpoint == "" {
-		endpoint = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-	}
 	if model == "" {
-		model = "gemini-1.5-flash"
+		model = DefaultModel
+	}
+	if endpoint == "" {
+		endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + url.PathEscape(model) + ":generateContent"
 	}
 	return &RealModelClient{
 		Endpoint: endpoint,
@@ -77,15 +96,15 @@ func (c *RealModelClient) Call(ctx context.Context, systemPrompt, userPrompt str
 	}
 
 	start := time.Now()
+	part := func(text string) map[string]interface{} {
+		return map[string]interface{}{"parts": []map[string]string{{"text": text}}}
+	}
 	reqBody := map[string]interface{}{
-		"model": c.Model,
-		"messages": []map[string]string{
-			{"role": "system", "content": systemPrompt},
-			{"role": "user", "content": userPrompt},
-		},
-		"temperature": 0.0,
-		"response_format": map[string]string{
-			"type": "json_object",
+		"systemInstruction": part(systemPrompt),
+		"contents":          []map[string]interface{}{part(userPrompt)},
+		"generationConfig": map[string]interface{}{
+			"maxOutputTokens":  1024,
+			"responseMimeType": "application/json",
 		},
 	}
 
@@ -99,56 +118,65 @@ func (c *RealModelClient) Call(ctx context.Context, systemPrompt, userPrompt str
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	req.Header.Set("x-goog-api-key", c.APIKey)
 
 	resp, err := c.Client.Do(req)
-	duration := time.Since(start)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 
-	bodyBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("model provider HTTP error status=%d: %s", resp.StatusCode, string(bodyBytes))
+		return nil, fmt.Errorf("model provider HTTP status %d", resp.StatusCode)
 	}
 
 	var parsed struct {
-		ID      string `json:"id"`
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
+		ResponseID   string `json:"responseId"`
+		ModelVersion string `json:"modelVersion"`
+		Candidates   []struct {
+			Content struct {
+				Parts []struct {
+					Text    string `json:"text"`
+					Thought bool   `json:"thought"`
+				} `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
 		Usage struct {
-			PromptTokens     int `json:"prompt_tokens"`
-			CompletionTokens int `json:"completion_tokens"`
-		} `json:"usage"`
+			PromptTokens  int `json:"promptTokenCount"`
+			OutputTokens  int `json:"candidatesTokenCount"`
+			ThoughtTokens int `json:"thoughtsTokenCount"`
+		} `json:"usageMetadata"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+		return nil, fmt.Errorf("parse model provider response: %w", err)
 	}
 
-	if err := json.Unmarshal(bodyBytes, &parsed); err != nil {
-		return nil, fmt.Errorf("failed to parse provider response: %w", err)
+	var content strings.Builder
+	if len(parsed.Candidates) > 0 {
+		for _, part := range parsed.Candidates[0].Content.Parts {
+			if !part.Thought {
+				content.WriteString(part.Text)
+			}
+		}
 	}
-
-	content := ""
-	if len(parsed.Choices) > 0 {
-		content = parsed.Choices[0].Message.Content
+	requestID := resp.Header.Get("x-request-id")
+	if requestID == "" {
+		requestID = parsed.ResponseID
 	}
-
-	// Calculate cost: Gemini 1.5 Flash rates (~$0.075 / 1M prompt, $0.30 / 1M completion)
-	cost := (float64(parsed.Usage.PromptTokens)*0.075 + float64(parsed.Usage.CompletionTokens)*0.30) / 1_000_000.0
+	model := parsed.ModelVersion
+	if model == "" {
+		model = c.Model
+	}
+	tokensOut := parsed.Usage.OutputTokens + parsed.Usage.ThoughtTokens
+	cost := (float64(parsed.Usage.PromptTokens)*0.30 + float64(tokensOut)*2.50) / 1_000_000
 
 	return &ModelRawResponse{
-		RawText:           content,
-		ProviderRequestID: parsed.ID,
-		ModelName:         c.Model,
+		RawText:           content.String(),
+		ProviderRequestID: requestID,
+		ModelName:         model,
 		TokensIn:          parsed.Usage.PromptTokens,
-		TokensOut:         parsed.Usage.CompletionTokens,
-		DurationMs:        int(duration.Milliseconds()),
+		TokensOut:         tokensOut,
+		DurationMs:        int(time.Since(start).Milliseconds()),
 		CostUSD:           cost,
 	}, nil
 }
