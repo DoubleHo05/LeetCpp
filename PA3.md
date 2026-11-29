@@ -2,9 +2,11 @@
 
 ## Deployment and demo accounts
 
-Public deployment and recording are pending. The TA and student flow has been verified
-locally with PostgreSQL, a separate worker process, and the official sort-merge inputs.
-Use demo accounts only on a deployment with synthetic data.
+The [public demo](https://leetcpp-fe.vercel.app/) uses a [Render API](https://leetcpp-backend.onrender.com/),
+Render PostgreSQL, and a separate Docker worker. The hosted sort-merge walkthrough
+produced seven accepted test results for `s01.cpp`, six TA verdicts across three
+submissions, and a successful Publish action after review. Use demo accounts only
+with synthetic data. [Screen recording](https://drive.google.com/file/d/1tZXNZpyYdxZkobm6VWIfPXNCui_KgG1B/view?usp=sharing)
 
 | Role | Name | Class | Bearer token |
 |---|---|---|---|
@@ -24,10 +26,9 @@ The public walkthrough should use the real-model worker with a capped provider k
 
 ## CI and checker
 
-The `pa3` tag and its CI run are pending. The workflow also runs on the
-`codex/pa3-completion` branch to verify `make check`, the nine Docker isolation
-fixtures, the separate-process PostgreSQL walkthrough, and the official
-model-off eval before deployment. [Workflow](.github/workflows/ci.yml)
+The submission tag triggers `make check`, nine Docker isolation tests, the
+separate-process PostgreSQL walkthrough, and the official model-off evaluation.
+[CI for the `pa3` tag](https://github.com/DoubleHo05/LeetCpp/actions/workflows/ci.yml?query=branch%3Apa3)
 
 From the repository root:
 
@@ -52,12 +53,7 @@ The call log includes one rate-limited attempt and one repeated successful pair
 after resuming. Five [team cases](eval/team-cases) use the published directory
 and label format.
 
-## Proposed hosting
-
-Use the `codex/pa3-completion` branch until it is merged. Select it in Render
-and set it as the production branch in the Vercel project's environment settings
-so the grader gets a public URL. Once both services are live, open the Vercel URL
-in a signed-out browser and verify that the API's `/healthz` returns HTTP 204.
+## Hosting
 
 | Component | Target | Configuration |
 |---|---|---|
@@ -93,7 +89,7 @@ docker build -f Dockerfile.sandbox -t leetkob-sandbox:latest .
 )
 ```
 
-Keep the Mac on power, with its lid open and Docker and the worker running while
-the demo is being graded. Once the public walkthrough passes, add the deployment
-and recording links here, tag that revision `pa3`, and check the GitHub Actions
-run for the tag before packaging the ZIP.
+Keep the Mac on power, with its lid open and Docker and the worker running from
+the submission deadline until PA#4 marks are released. Add the screen recording
+link here, tag the submission revision `pa3`, and check the GitHub Actions run
+for the tag before packaging the ZIP.
