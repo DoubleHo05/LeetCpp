@@ -24,9 +24,10 @@ The public walkthrough should use the real-model worker with a capped provider k
 
 ## CI and checker
 
-The `pa3` tag and its CI run are pending. The workflow runs `make check`, the
-nine Docker isolation fixtures, the separate-process PostgreSQL walkthrough, and
-the official model-off eval. [Workflow](.github/workflows/ci.yml)
+The `pa3` tag and its CI run are pending. The workflow also runs on the
+`codex/pa3-completion` branch to verify `make check`, the nine Docker isolation
+fixtures, the separate-process PostgreSQL walkthrough, and the official
+model-off eval before deployment. [Workflow](.github/workflows/ci.yml)
 
 From the repository root:
 
@@ -53,6 +54,11 @@ and label format.
 
 ## Proposed hosting
 
+Use the `codex/pa3-completion` branch until it is merged. Select it in Render
+and set it as the production branch in the Vercel project's environment settings
+so the grader gets a public URL. Once both services are live, open the Vercel URL
+in a signed-out browser and verify that the API's `/healthz` returns HTTP 204.
+
 | Component | Target | Configuration |
 |---|---|---|
 | Next.js | Vercel project | Import this repository with root directory `frontend`. Set `API_BASE_URL` to the public HTTPS API origin. |
@@ -67,3 +73,27 @@ Linux worker, through the grading period. [Vercel monorepo settings](https://ver
 [Render Go runtime](https://render.com/docs/native-runtimes) ·
 [Render Postgres connections](https://render.com/docs/postgresql-creating-connecting) ·
 [Docker on Render](https://render.com/docs/docker)
+
+### Start the Mac worker
+
+In the repository root, create `.env.pa3-worker` with the Render Postgres
+**external** connection URL and the capped Gemini key. Use a TLS-enabled DB URL
+and put the key under `MODEL_API_KEY`. This file is ignored by Git. Limit the
+database's external network access to the Mac's public IP.
+
+```bash
+docker build -f Dockerfile.sandbox -t leetkob-sandbox:latest .
+(cd backend && go build -o /tmp/leetkob-pa3-worker ./cmd/worker)
+(
+  set -a
+  . ./.env.pa3-worker
+  set +a
+  unset MODEL_OFF
+  caffeinate -i /tmp/leetkob-pa3-worker
+)
+```
+
+Keep the Mac on power, with its lid open and Docker and the worker running while
+the demo is being graded. Once the public walkthrough passes, add the deployment
+and recording links here, tag that revision `pa3`, and check the GitHub Actions
+run for the tag before packaging the ZIP.

@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, 'codex/pa3-completion']
     # The `pa2` and `pa3` submission tags must also produce a run, so PA3.md can link
     # "the CI run for the tag". Without this line a tag push starts nothing.
     tags: [pa2, pa3]
