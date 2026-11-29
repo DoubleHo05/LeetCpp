@@ -137,6 +137,15 @@ func TestReviewVerdictAndPublishEnforcement(t *testing.T) {
 	pubHandler := NewPublishLabHandler(store, auth)
 	reviewHandler := NewReviewVerdictHandler(store, auth)
 
+	otherTA := httptest.NewRequest(http.MethodPost, "/verdicts/"+verdictID+"/review", bytes.NewBufferString(`{"deduction":3}`))
+	otherTA.SetPathValue("verdictId", verdictID)
+	otherTA.Header.Set("Authorization", "Bearer token-ta-2")
+	otherTAResponse := httptest.NewRecorder()
+	reviewHandler.ServeHTTP(otherTAResponse, otherTA)
+	if otherTAResponse.Code != http.StatusNotFound {
+		t.Fatalf("cross-class review returned %d, want 404", otherTAResponse.Code)
+	}
+
 	// 1. Try to publish before reviewing -> must refuse with 409 Conflict
 	pubReq1 := httptest.NewRequest(http.MethodPost, "/labs/"+labID+"/publish", nil)
 	pubReq1.SetPathValue("labId", labID)
@@ -169,6 +178,30 @@ func TestReviewVerdictAndPublishEnforcement(t *testing.T) {
 
 	if pubRec2.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK after reviewing, got %d", pubRec2.Code)
+	}
+}
+
+func TestReviewQueueIncludesUnreviewedPass(t *testing.T) {
+	store, auth := setupTestEnvironment()
+	store.AddLab(&Lab{ID: "lab", ClassID: "class-a"})
+	store.Create(&Submission{ID: "sub", LabID: "lab", Status: "judged"}, "student", "lab", "key", "fingerprint")
+	if err := store.SaveVerdict(&Verdict{ID: "pass", SubmissionID: "sub", Verdict: "pass"}); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/labs/lab/review-queue", nil)
+	req.SetPathValue("labId", "lab")
+	req.Header.Set("Authorization", "Bearer token-ta-1")
+	rec := httptest.NewRecorder()
+	NewReviewQueueHandler(store, auth).ServeHTTP(rec, req)
+	var response ReviewQueueResponse
+	if err := json.NewDecoder(rec.Body).Decode(&response); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusOK || len(response.Items) != 1 || response.Items[0].Verdict != "pass" {
+		t.Fatalf("got HTTP %d with items %+v, want one pass", rec.Code, response.Items)
+	}
+	if err := store.PublishLab("lab"); err == nil {
+		t.Fatal("published a lab with an unreviewed pass")
 	}
 }
 

@@ -95,31 +95,35 @@ cd backend
 go mod download
 ```
 
-### Start infrastructure
+### Run the PA#3 prototype locally
 
-From the repository root:
-
-```bash
-docker compose up -d
-```
-
-### Run the application
-
-Frontend:
+From the repository root, build the sandbox image and start PostgreSQL.
 
 ```bash
-cd frontend
-pnpm dev
+docker build -f Dockerfile.sandbox -t leetkob-sandbox:latest .
+docker compose up -d --wait postgres
+export DATABASE_URL='postgres://leetkob:leetkob-local@127.0.0.1:54329/leetkob?sslmode=disable'
+(cd backend && go run ./cmd/migrate)
+(cd backend && go run ./cmd/api)
 ```
 
-Backend:
+In a second terminal, set the same `DATABASE_URL` and start the worker from `backend/`. Use
+`MODEL_OFF=1 go run ./cmd/worker` for a local walkthrough without a provider. For the real
+model, load a capped `MODEL_API_KEY` in that terminal and run `go run ./cmd/worker`.
+The trusted worker needs the host Docker CLI and engine.
+
+Start Next.js from `frontend/` with `pnpm dev`. Its server forwards API requests to
+`http://127.0.0.1:8080` by default. Set `API_BASE_URL` to change that destination.
+Generate the official sort-merge lab JSON for the TA upload with:
 
 ```bash
-cd backend
-go run ./cmd/api
+python3 tests/pa3_flow.py --lab-json > /tmp/leetkob-sort-merge.json
 ```
 
-Refer to the project configuration for the actual service addresses and ports.
+Use the demo accounts in [PA3.md](PA3.md). Students see the aggregate judge result and
+each test's status before publication. Constraint recommendations and evidence remain
+in the TA review queue. [Product-owner FAQ-02](https://github.com/tkob-team/LeeTKOB-FAQ/blob/main/FAQ.md#faq-02) ·
+[FAQ-08](https://github.com/tkob-team/LeeTKOB-FAQ/blob/main/FAQ.md#faq-08)
 
 ## 5. Development and Quality Checks
 
@@ -164,32 +168,60 @@ The model returns:
 
 Each result must include supporting code evidence where applicable. The model does not determine deduction amounts.
 
-### Usage and spending limit
+### Model and estimated cost
 
-- **Provider:** Google AI / Gemini API
-- **Model:** `gemini-1.5-flash`
-- **Spending cap:** **USD 15 per calendar month**, set as a hard limit in the
-  provider's billing console before the key is ever issued, and mirrored in
-  `LLM_SPENDING_CAP_USD`. The key is never used without the cap in place.
-  See `AI-LOG.md` for the dated decision record.
+The worker and checker use Gemini 3.5 Flash-Lite. At standard text rates of $0.30 per
+million input tokens and $2.50 per million output tokens, a call with 800 input and
+50 output tokens costs `(800 × 0.30 + 50 × 2.50) / 1,000,000 = $0.000365`. A lab of 80
+submissions costs about **$0.0292** for one semantic constraint per submission, or
+**$0.0584** for two. The figures are estimates. The call log records actual provider
+token usage, including billed reasoning when reported as output. Hard-rule decisions
+make no model calls. [Gemini API pricing](https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite)
 
-### Cost calculation for 1 lab of 80 submissions (Arithmetic)
+Configure the team's USD 15 monthly provider spending limit before enabling the real
+model for the public demo. Set `MODEL_API_KEY` only for the trusted worker or a private
+checker run. Unit tests use fake responses.
 
-- **Input tokens per submission:** ~800 tokens (statement ~150 tokens, constraint ~50 tokens, cleaned C++ code ~600 tokens).
-- **Output tokens per submission:** ~50 tokens (JSON schema: `constraint`, `verdict`, `evidence`).
-- **Unit Pricing (`gemini-1.5-flash`):**
-  - Prompt tokens: $0.075 / 1,000,000 tokens ($0.000075 / 1K tokens).
-  - Completion tokens: $0.30 / 1,000,000 tokens ($0.00030 / 1K tokens).
-- **Cost per single evaluation:**
-  $$\text{Cost} = \frac{800 \times \$0.075}{1,000,000} + \frac{50 \times \$0.30}{1,000,000} = \$0.000060 + \$0.000015 = \$0.000075 \text{ USD}$$
-- **Cost for 1 lab with 80 submissions (assuming 1 semantic constraint per submission):**
-  $$80 \times \$0.000075 = \mathbf{\$0.006} \text{ USD (less than 1 cent!)}$$
-- **Cost for 1 lab with 80 submissions (assuming 2 semantic constraints per submission):**
-  $$80 \times 2 \times \$0.000075 = \mathbf{\$0.012} \text{ USD (~1.2 cents)}$$
-- Note that constraints decided by Hard Rules cost **$0.00** (`model_skipped: hard_rule`).
-- A hard monthly budget cap of **$15.00** allows over 1,250 full 80-student lab evaluations.
+### Checker and evaluation
 
-Unit tests must not make real LLM API calls. Use mocks or deterministic test responses instead.
+From the repository root:
+
+```bash
+docker build -f Dockerfile.checker -t leetkob-checker .
+docker run --rm --network none --memory 256m --pids-limit 64 -e MODEL_OFF=1 \
+  --mount "type=bind,src=$PWD/eval/dev-set,dst=/data,readonly" \
+  leetkob-checker /data /dev/stdout > /tmp/leetkob-offline.jsonl
+node eval/dev-set/eval.mjs --data eval/dev-set --predictions /tmp/leetkob-offline.jsonl
+```
+
+The official evaluator reports zero wrongful deductions, 40.5% recall, and 46.1% unsure
+in the offline run. It exits with code 1 because semantic constraints intentionally
+remain unsure in this mode. The recorded artifacts are in
+[`eval/runs/model-off/`](eval/runs/model-off/). The course archive is copied byte for
+byte from commit `552c811db2d35a23d641bc4fdffc1ac120be1a28`. Team fixtures live in
+[`eval/team-cases/`](eval/team-cases/). [Published course dev set](https://github.com/fithcmus/awad-leetkob-eval/tree/552c811db2d35a23d641bc4fdffc1ac120be1a28)
+
+With a capped `MODEL_API_KEY` already set in a private environment, run the same checker
+without `MODEL_OFF`:
+
+```bash
+mkdir -p eval/runs/real-model
+(cd backend && go run ./cmd/checker ../eval/dev-set \
+  ../eval/runs/real-model/predictions.jsonl ../eval/runs/real-model/model-calls.jsonl)
+node eval/dev-set/eval.mjs --data eval/dev-set \
+  --predictions eval/runs/real-model/predictions.jsonl \
+  --json eval/runs/real-model/summary.json | tee eval/runs/real-model/report.txt
+```
+
+The [recorded Gemini run](eval/runs/real-model/) has 102 predictions. The unchanged
+evaluator reported 1 wrongful deduction, 67.6% recall, and 12.7% unsure. The audit
+log covers all 47 semantic pairs and records the interrupted request and retry.
+PA#3 has no numerical eval threshold. The report retains the original results.
+
+If the provider rate-limits a run, repeat the checker command with
+`CHECKER_RESUME=1 CHECKER_MODEL_INTERVAL=6s` against the same dataset and the same
+prediction and call log paths. It keeps written predictions and appends the remaining
+pairs and call attempts. Run the evaluator after the checker exits successfully.
 
 ## 8. Continuous Integration
 

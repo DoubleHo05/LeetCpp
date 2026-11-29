@@ -10,13 +10,19 @@ import (
 // Lab is the assignment a submission belongs to. Submissions are accepted
 // while now is inside [OpensAt, ClosesAt].
 type Lab struct {
-	ID        string    `json:"id"`
-	ClassID   string    `json:"classId"`
-	Title     string    `json:"title,omitempty"`
-	Statement string    `json:"statement,omitempty"`
-	OpensAt   time.Time `json:"opensAt"`
-	ClosesAt  time.Time `json:"closesAt"`
-	Published bool      `json:"published"`
+	ID        string     `json:"id"`
+	ClassID   string     `json:"classId"`
+	Title     string     `json:"title,omitempty"`
+	Statement string     `json:"statement,omitempty"`
+	OpensAt   time.Time  `json:"opensAt"`
+	ClosesAt  time.Time  `json:"closesAt"`
+	Published bool       `json:"published"`
+	TestCases []TestCase `json:"-"`
+}
+
+type TestCase struct {
+	Input          string  `json:"input"`
+	ExpectedOutput *string `json:"expectedOutput"`
 }
 
 // Constraint is a rule set by the TA for a lab.
@@ -67,6 +73,8 @@ type ModelCallLog struct {
 	TokensOut         int       `json:"tokensOut"`
 	DurationMs        int       `json:"durationMs"`
 	CostUSD           float64   `json:"costUsd"`
+	SystemPrompt      string    `json:"systemPrompt,omitempty"`
+	UserPrompt        string    `json:"userPrompt,omitempty"`
 	SkippedReason     string    `json:"skippedReason,omitempty"`
 	CreatedAt         time.Time `json:"createdAt"`
 }
@@ -74,43 +82,40 @@ type ModelCallLog struct {
 // Submission is the representation returned by POST /labs/{labId}/submissions.
 // Field names match docs/contract/post-labs-labid-submissions.md.
 type Submission struct {
-	ID        string    `json:"id"`
-	LabID     string    `json:"labId"`
-	StudentID string    `json:"studentId"`
-	Filename  string    `json:"filename"`
-	SizeBytes int       `json:"sizeBytes"`
-	SHA256    string    `json:"sha256"`
-	Code      string    `json:"code,omitempty"`
-	Status    string    `json:"status"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID          string    `json:"id"`
+	LabID       string    `json:"labId"`
+	StudentID   string    `json:"studentId"`
+	Filename    string    `json:"filename"`
+	SizeBytes   int       `json:"sizeBytes"`
+	SHA256      string    `json:"sha256"`
+	Code        string    `json:"code,omitempty"`
+	Status      string    `json:"status"`
+	Result      string    `json:"result,omitempty"`
+	TestResults []string  `json:"testResults,omitempty"`
+	CreatedAt   time.Time `json:"createdAt"`
 }
 
 // Store is the persistence the system needs.
 type Store interface {
 	Lab(id string) (*Lab, bool)
-	AddLab(l *Lab)
-	ListLabsByClass(classID string) []*Lab
+	CreateLab(lab *Lab, constraints []*Constraint) error
 	PublishLab(labID string) error
-
 	FindIdempotent(studentID, labID, key string) (fingerprint string, sub *Submission, ok bool)
-	Create(sub *Submission, studentID, labID, key, fingerprint string)
+	CreateAndEnqueue(sub *Submission, key, fingerprint string) (bool, error)
 	GetSubmission(id string) (*Submission, bool)
-	UpdateSubmissionStatus(id string, status string) error
-
-	AddConstraint(c *Constraint)
-	Constraints(labID string) []*Constraint
-
-	EnqueueJob(submissionID string) (*Job, error)
+	Constraints(labID string) ([]*Constraint, error)
 	DequeueJob() (*Job, error)
-	CompleteJob(jobID string) error
-
-	SaveVerdict(v *Verdict) error
-	VerdictsForSubmission(subID string) []*Verdict
-	ReviewVerdict(verdictID string, deduction float64) error
-
+	FinishJob(job *Job, result string, testResults []string, verdicts []*Verdict) error
+	RetryJob(job *Job) error
+	ReviewItems(labID string) ([]ReviewItem, error)
+	ReviewVerdictAs(verdictID string, deduction float64, user *User) error
 	LogModelCall(log *ModelCallLog) error
-	ListModelCallLogs() []*ModelCallLog
 }
+
+var (
+	ErrLabExists    = errors.New("lab already exists")
+	errLabPublished = errors.New("lab already published")
+)
 
 type idemRecord struct {
 	fingerprint string
@@ -151,6 +156,17 @@ func (s *InMemoryStore) AddLab(l *Lab) {
 	s.labs[l.ID] = l
 }
 
+func (s *InMemoryStore) CreateLab(lab *Lab, constraints []*Constraint) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.labs[lab.ID] != nil {
+		return ErrLabExists
+	}
+	s.labs[lab.ID] = lab
+	s.constraints[lab.ID] = constraints
+	return nil
+}
+
 // Lab implements Store.
 func (s *InMemoryStore) Lab(id string) (*Lab, bool) {
 	s.mu.Lock()
@@ -187,17 +203,19 @@ func (s *InMemoryStore) PublishLab(labID string) error {
 		if sub.LabID != labID {
 			continue
 		}
+		if sub.Status == "queued" || sub.Status == "judging" {
+			return fmt.Errorf("cannot publish: submission %s is awaiting judging", sub.ID)
+		}
 		for _, v := range s.verdicts {
-			if v.SubmissionID == sub.ID {
-				// violation and unsure must be reviewed by TA before publish
-				if (v.Verdict == "violation" || v.Verdict == "unsure") && !v.ReviewedByTA {
-					return fmt.Errorf("cannot publish: unreviewed verdict %s (verdict=%s) for submission %s", v.ID, v.Verdict, sub.ID)
-				}
+			if v.SubmissionID == sub.ID && !v.ReviewedByTA {
+				return fmt.Errorf("cannot publish: unreviewed verdict %s for submission %s", v.ID, sub.ID)
 			}
 		}
 	}
 
-	l.Published = true
+	snapshot := *l
+	snapshot.Published = true
+	s.labs[labID] = &snapshot
 	return nil
 }
 
@@ -206,7 +224,11 @@ func (s *InMemoryStore) FindIdempotent(studentID, labID, key string) (string, *S
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rec, ok := s.idem[s.idemKey(studentID, labID, key)]
-	return rec.fingerprint, rec.sub, ok
+	if !ok {
+		return "", nil, false
+	}
+	snapshot := *rec.sub
+	return rec.fingerprint, &snapshot, true
 }
 
 // Create implements Store.
@@ -214,7 +236,25 @@ func (s *InMemoryStore) Create(sub *Submission, studentID, labID, key, fingerpri
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.subs[sub.ID] = sub
-	s.idem[s.idemKey(studentID, labID, key)] = idemRecord{fingerprint: fingerprint, sub: sub}
+	snapshot := *sub
+	s.idem[s.idemKey(studentID, labID, key)] = idemRecord{fingerprint: fingerprint, sub: &snapshot}
+}
+
+func (s *InMemoryStore) CreateAndEnqueue(sub *Submission, key, fingerprint string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idem := s.idemKey(sub.StudentID, sub.LabID, key)
+	if _, exists := s.idem[idem]; exists {
+		return false, nil
+	}
+	if lab := s.labs[sub.LabID]; lab != nil && lab.Published {
+		return false, errLabPublished
+	}
+	snapshot := *sub
+	s.subs[sub.ID] = &snapshot
+	s.idem[idem] = idemRecord{fingerprint: fingerprint, sub: sub}
+	s.enqueueJobLocked(sub.ID)
+	return true, nil
 }
 
 // GetSubmission returns a submission by ID.
@@ -222,7 +262,11 @@ func (s *InMemoryStore) GetSubmission(id string) (*Submission, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sub, ok := s.subs[id]
-	return sub, ok
+	if !ok {
+		return nil, false
+	}
+	snapshot := *sub
+	return &snapshot, true
 }
 
 // UpdateSubmissionStatus updates the status of a submission.
@@ -245,16 +289,20 @@ func (s *InMemoryStore) AddConstraint(c *Constraint) {
 }
 
 // Constraints returns all constraints for a lab.
-func (s *InMemoryStore) Constraints(labID string) []*Constraint {
+func (s *InMemoryStore) Constraints(labID string) ([]*Constraint, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]*Constraint(nil), s.constraints[labID]...)
+	return append([]*Constraint(nil), s.constraints[labID]...), nil
 }
 
 // EnqueueJob puts a new job on the queue.
 func (s *InMemoryStore) EnqueueJob(submissionID string) (*Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.enqueueJobLocked(submissionID), nil
+}
+
+func (s *InMemoryStore) enqueueJobLocked(submissionID string) *Job {
 	j := &Job{
 		ID:           fmt.Sprintf("job-%d", len(s.jobs)+1),
 		SubmissionID: submissionID,
@@ -262,7 +310,7 @@ func (s *InMemoryStore) EnqueueJob(submissionID string) (*Job, error) {
 		CreatedAt:    time.Now().UTC(),
 	}
 	s.jobs = append(s.jobs, j)
-	return j, nil
+	return j
 }
 
 // DequeueJob simulates SELECT ... FOR UPDATE SKIP LOCKED.
@@ -274,7 +322,11 @@ func (s *InMemoryStore) DequeueJob() (*Job, error) {
 			j.Status = "processing"
 			now := time.Now().UTC()
 			j.LockedAt = &now
-			return j, nil
+			if sub := s.subs[j.SubmissionID]; sub != nil {
+				sub.Status = "judging"
+			}
+			snapshot := *j
+			return &snapshot, nil
 		}
 	}
 	return nil, nil // No pending jobs
@@ -295,23 +347,67 @@ func (s *InMemoryStore) CompleteJob(jobID string) error {
 	return errors.New("job not found")
 }
 
+func (s *InMemoryStore) FinishJob(claim *Job, result string, testResults []string, verdicts []*Verdict) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, job := range s.jobs {
+		if job.ID != claim.ID || job.Status != "processing" || job.LockedAt != claim.LockedAt {
+			continue
+		}
+		sub, ok := s.subs[job.SubmissionID]
+		if !ok {
+			return errors.New("submission not found")
+		}
+		for _, verdict := range verdicts {
+			if verdict.SubmissionID != sub.ID {
+				return errors.New("verdict belongs to another submission")
+			}
+		}
+		for _, verdict := range verdicts {
+			s.saveVerdictLocked(verdict)
+		}
+		sub.Status, sub.Result, sub.TestResults = "judged", result, testResults
+		now := time.Now().UTC()
+		job.Status, job.CompletedAt = "completed", &now
+		return nil
+	}
+	return errors.New("active job not found")
+}
+
+func (s *InMemoryStore) RetryJob(claim *Job) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, job := range s.jobs {
+		if job.ID == claim.ID && job.Status == "processing" && job.LockedAt == claim.LockedAt {
+			job.Status, job.LockedAt = "pending", nil
+			if sub := s.subs[job.SubmissionID]; sub != nil {
+				sub.Status = "queued"
+			}
+			return nil
+		}
+	}
+	return errors.New("active job not found")
+}
+
 // SaveVerdict stores or updates a verdict for (submissionID, constraintID).
 // Enforces UNIQUE(submission_id, constraint_id) and exact-once semantics.
 func (s *InMemoryStore) SaveVerdict(v *Verdict) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.saveVerdictLocked(v)
+	return nil
+}
+
+func (s *InMemoryStore) saveVerdictLocked(v *Verdict) {
 	key := v.SubmissionID + ":" + v.ConstraintID
 	if existing, ok := s.verdicts[key]; ok {
 		// Update existing verdict (upsert)
 		existing.Verdict = v.Verdict
 		existing.Evidence = v.Evidence
-		existing.DeductionApplied = v.DeductionApplied
-		existing.ReviewedByTA = v.ReviewedByTA
-		return nil
+		return
 	}
 	s.verdicts[key] = v
 	s.verdictByID[v.ID] = v
-	return nil
 }
 
 // VerdictsForSubmission returns all verdicts for a submission.
@@ -329,15 +425,60 @@ func (s *InMemoryStore) VerdictsForSubmission(subID string) []*Verdict {
 
 // ReviewVerdict records TA review decision and deduction for a verdict.
 func (s *InMemoryStore) ReviewVerdict(verdictID string, deduction float64) error {
+	return s.ReviewVerdictAs(verdictID, deduction, nil)
+}
+
+func (s *InMemoryStore) ReviewVerdictAs(verdictID string, deduction float64, user *User) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, ok := s.verdictByID[verdictID]
 	if !ok {
 		return errors.New("verdict not found")
 	}
+	if user != nil {
+		sub := s.subs[v.SubmissionID]
+		if sub == nil {
+			return errors.New("verdict not found")
+		}
+		lab := s.labs[sub.LabID]
+		if lab == nil || (user.Role != RoleAdmin && !user.MemberOf(lab.ClassID)) {
+			return errors.New("verdict not found")
+		}
+		if lab.Published {
+			return errLabPublished
+		}
+	}
 	v.DeductionApplied = deduction
 	v.ReviewedByTA = true
 	return nil
+}
+
+func (s *InMemoryStore) ReviewItems(labID string) ([]ReviewItem, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	constraints := make(map[string]*Constraint, len(s.constraints[labID]))
+	for _, constraint := range s.constraints[labID] {
+		constraints[constraint.ID] = constraint
+	}
+	items := make([]ReviewItem, 0)
+	for _, verdict := range s.verdicts {
+		sub := s.subs[verdict.SubmissionID]
+		if sub == nil || sub.LabID != labID {
+			continue
+		}
+		item := ReviewItem{
+			VerdictID: verdict.ID, SubmissionID: sub.ID, StudentID: sub.StudentID,
+			ConstraintID: verdict.ConstraintID, Verdict: verdict.Verdict,
+			Evidence:         append([]EvidenceLine{}, verdict.Evidence...),
+			AppliedDeduction: verdict.DeductionApplied, Reviewed: verdict.ReviewedByTA,
+		}
+		if constraint := constraints[verdict.ConstraintID]; constraint != nil {
+			item.ConstraintText = constraint.Text
+			item.DefaultDeduction = constraint.Deduction
+		}
+		items = append(items, item)
+	}
+	return items, nil
 }
 
 // LogModelCall saves an audit entry for an LLM call.

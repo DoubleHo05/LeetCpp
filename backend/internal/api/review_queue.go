@@ -2,7 +2,9 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -56,62 +58,11 @@ func (h *ReviewQueueHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	constraints := h.store.Constraints(labID)
-	cMap := make(map[string]*Constraint)
-	for _, c := range constraints {
-		cMap[c.ID] = c
+	items, err := h.store.ReviewItems(labID)
+	if err != nil {
+		writeProblem(w, r, http.StatusServiceUnavailable, "review-queue-unavailable", "Review Queue Unavailable", "could not load review queue")
+		return
 	}
-
-	var items []ReviewItem
-	// Gather submissions for this lab
-	inMem, okInMem := h.store.(*InMemoryStore)
-	if okInMem {
-		inMem.mu.Lock()
-		for _, sub := range inMem.subs {
-			if sub.LabID != labID {
-				continue
-			}
-			for _, v := range inMem.verdicts {
-				if v.SubmissionID == sub.ID {
-					c := cMap[v.ConstraintID]
-					cText := ""
-					defDeduction := 0.0
-					if c != nil {
-						cText = c.Text
-						defDeduction = c.Deduction
-					}
-
-					// Human gate rule: Every violation, every unsure, and 10% sample of pass
-					shouldInclude := false
-					if v.Verdict == "violation" || v.Verdict == "unsure" {
-						shouldInclude = true
-					} else if v.Verdict == "pass" {
-						// 10% sampling based on submission ID hash/length
-						if len(sub.ID)%10 == 0 {
-							shouldInclude = true
-						}
-					}
-
-					if shouldInclude {
-						items = append(items, ReviewItem{
-							VerdictID:        v.ID,
-							SubmissionID:     sub.ID,
-							StudentID:        sub.StudentID,
-							ConstraintID:     v.ConstraintID,
-							ConstraintText:   cText,
-							Verdict:          v.Verdict,
-							Evidence:         v.Evidence,
-							DefaultDeduction: defDeduction,
-							AppliedDeduction: v.DeductionApplied,
-							Reviewed:         v.ReviewedByTA,
-						})
-					}
-				}
-			}
-		}
-		inMem.mu.Unlock()
-	}
-
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(ReviewQueueResponse{
 		LabID: labID,
@@ -142,14 +93,22 @@ func (h *ReviewVerdictHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 
 	verdictID := r.PathValue("verdictId")
 	var req struct {
-		Deduction float64 `json:"deduction"`
+		Deduction *float64 `json:"deduction"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeProblem(w, r, http.StatusBadRequest, "validation-failed", "Validation Failed", "invalid review payload")
 		return
 	}
 
-	if err := h.store.ReviewVerdict(verdictID, req.Deduction); err != nil {
+	if req.Deduction == nil || *req.Deduction < 0 || *req.Deduction > 10 {
+		writeProblem(w, r, http.StatusBadRequest, "validation-failed", "Validation Failed", "deduction must be between 0 and 10")
+		return
+	}
+	if err := h.store.ReviewVerdictAs(verdictID, *req.Deduction, user); err != nil {
+		if errors.Is(err, errLabPublished) {
+			writeProblem(w, r, http.StatusConflict, "lab-already-published", "Lab Already Published", "published verdicts cannot be edited")
+			return
+		}
 		writeProblem(w, r, http.StatusNotFound, "verdict-not-found", "Not Found", err.Error())
 		return
 	}
@@ -231,9 +190,10 @@ func (h *CreateLabHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		OpensAt     time.Time     `json:"opensAt"`
 		ClosesAt    time.Time     `json:"closesAt"`
 		Constraints []*Constraint `json:"constraints"`
+		TestCases   []TestCase    `json:"tests"`
 	}
 
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&req); err != nil {
 		writeProblem(w, r, http.StatusBadRequest, "validation-failed", "Validation Failed", "invalid json body")
 		return
 	}
@@ -243,8 +203,32 @@ func (h *CreateLabHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if strings.TrimSpace(req.ClassID) == "" || strings.TrimSpace(req.Statement) == "" ||
+		len(req.TestCases) == 0 || len(req.TestCases) > 32 || len(req.Constraints) == 0 || len(req.Constraints) > 16 ||
+		req.OpensAt.IsZero() || !req.OpensAt.Before(req.ClosesAt) {
+		writeProblem(w, r, http.StatusBadRequest, "validation-failed", "Validation Failed", "statement, tests, constraints and a valid submission window are required")
+		return
+	}
+	seen := make(map[string]bool, len(req.Constraints))
+	for _, constraint := range req.Constraints {
+		if constraint == nil || constraint.ID == "" || seen[constraint.ID] || strings.TrimSpace(constraint.Text) == "" || (constraint.Deduction < 0 || constraint.Deduction > 10) {
+			writeProblem(w, r, http.StatusBadRequest, "validation-failed", "Validation Failed", "constraints require unique IDs, text and non-negative deductions")
+			return
+		}
+		seen[constraint.ID] = true
+	}
+	for _, test := range req.TestCases {
+		if test.ExpectedOutput == nil {
+			writeProblem(w, r, http.StatusBadRequest, "validation-failed", "Validation Failed", "each test requires expectedOutput")
+			return
+		}
+	}
+
 	if req.ID == "" {
 		req.ID = newID()
+	} else if !uuidRe.MatchString(req.ID) {
+		writeProblem(w, r, http.StatusBadRequest, "validation-failed", "Validation Failed", "lab ID must be a UUID")
+		return
 	}
 
 	lab := &Lab{
@@ -255,16 +239,22 @@ func (h *CreateLabHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		OpensAt:   req.OpensAt,
 		ClosesAt:  req.ClosesAt,
 		Published: false,
+		TestCases: req.TestCases,
 	}
-	h.store.AddLab(lab)
-
-	for _, c := range req.Constraints {
-		c.LabID = lab.ID
-		h.store.AddConstraint(c)
+	for _, constraint := range req.Constraints {
+		constraint.LabID = lab.ID
+	}
+	if err := h.store.CreateLab(lab, req.Constraints); err != nil {
+		if errors.Is(err, ErrLabExists) {
+			writeProblem(w, r, http.StatusConflict, "lab-already-exists", "Lab Already Exists", "choose a different lab ID")
+		} else {
+			writeProblem(w, r, http.StatusServiceUnavailable, "lab-unavailable", "Lab Unavailable", "could not create lab")
+		}
+		return
 	}
 
-	w.WriteHeader(http.StatusCreated)
 	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(lab)
 }
 
@@ -298,7 +288,15 @@ func (h *GetSubmissionStatusHandler) ServeHTTP(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	// Safe PO FAQ default: student only sees submission status before marks are published
+	if user.Role == RoleTA {
+		lab, ok := h.store.Lab(sub.LabID)
+		if !ok || !user.MemberOf(lab.ClassID) {
+			writeProblem(w, r, http.StatusNotFound, "submission-not-found", "Not Found", "submission not found")
+			return
+		}
+	}
+
+	// Product-owner FAQ-08 keeps constraint recommendations private before publication.
 	resp := map[string]interface{}{
 		"id":        sub.ID,
 		"labId":     sub.LabID,
@@ -307,7 +305,38 @@ func (h *GetSubmissionStatusHandler) ServeHTTP(w http.ResponseWriter, r *http.Re
 		"status":    sub.Status, // "queued", "judging", "judged"
 		"createdAt": sub.CreatedAt,
 	}
+	if sub.Result != "" {
+		resp["result"] = sub.Result
+		resp["testResults"] = sub.TestResults
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// NewGetLabHandler returns the assignment and public constraints to class members.
+func NewGetLabHandler(store Store, auth Authenticator) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, ok := auth.Authenticate(r)
+		if !ok {
+			writeProblem(w, r, http.StatusUnauthorized, "unauthenticated", "Unauthenticated", "missing valid credentials")
+			return
+		}
+		lab, ok := store.Lab(r.PathValue("labId"))
+		if !ok || (user.Role != RoleAdmin && !user.MemberOf(lab.ClassID)) ||
+			(user.Role == RoleStudent && time.Now().Before(lab.OpensAt)) {
+			writeProblem(w, r, http.StatusNotFound, "lab-not-found", "Lab Not Found", "the requested lab was not found")
+			return
+		}
+		constraints, err := store.Constraints(lab.ID)
+		if err != nil {
+			writeProblem(w, r, http.StatusServiceUnavailable, "lab-unavailable", "Lab Unavailable", "could not load lab constraints")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(struct {
+			*Lab
+			Constraints []*Constraint `json:"constraints"`
+		}{Lab: lab, Constraints: constraints})
+	})
 }

@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,7 +12,7 @@ import (
 
 func TestSandboxSecurityFlags_Enforcement(t *testing.T) {
 	r := NewRunner(DefaultConfig())
-	args, err := r.BuildDockerArgs("test-sandbox", "/tmp/hostpath", "echo hello")
+	args, err := r.BuildDockerArgs("test-sandbox")
 	if err != nil {
 		t.Fatalf("BuildDockerArgs failed: %v", err)
 	}
@@ -43,6 +44,11 @@ func TestSandboxSecurityFlags_Enforcement(t *testing.T) {
 	if !strings.Contains(fullCmd, "--tmpfs /tmp:rw,noexec,nosuid,size=64m") {
 		t.Error("missing required flag: --tmpfs /tmp")
 	}
+	for _, flag := range args {
+		if flag == "-v" || flag == "--volume" || flag == "--mount" {
+			t.Errorf("unexpected host mount flag %q", flag)
+		}
+	}
 
 	// 5. Must strictly forbid docker socket, privileged mode, and model keys
 	forbiddenTestCases := [][]string{
@@ -60,17 +66,16 @@ func TestSandboxSecurityFlags_Enforcement(t *testing.T) {
 
 func TestOutputCapping(t *testing.T) {
 	cfg := DefaultConfig()
-	cfg.MaxOutputBytes = 100 // Cap at 100 bytes
+	cfg.MaxOutputBytes = 10
 	r := NewRunner(cfg)
 
-	// In Go, run a command that outputs more than 100 bytes
 	res, err := r.ExecuteCommand(context.Background(), "go", "version")
 	if err != nil {
 		t.Fatalf("ExecuteCommand failed: %v", err)
 	}
 
-	if len(res.Stdout) > 100 {
-		t.Errorf("expected stdout capped at 100 bytes, got %d", len(res.Stdout))
+	if len(res.Stdout) != 10 || !res.OutputCapped {
+		t.Errorf("expected stdout to be capped at 10 bytes, got %+v", res)
 	}
 }
 
@@ -79,10 +84,27 @@ func TestWallClockTimeout(t *testing.T) {
 	cfg.WallTimeout = 100 * time.Millisecond
 	r := NewRunner(cfg)
 
-	// In PowerShell/Windows, wait longer than 100ms
-	res, _ := r.ExecuteCommand(context.Background(), "powershell", "-Command", "Start-Sleep -Milliseconds 500")
-	if res != nil && !res.TimedOut {
+	res, err := r.ExecuteCommand(context.Background(), "sleep", "2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res == nil || !res.TimedOut {
 		t.Errorf("expected TimedOut=true, got %+v", res)
+	}
+}
+
+func TestDockerCompilesAndRunsInSandbox(t *testing.T) {
+	if os.Getenv("SANDBOX_INTEGRATION") != "1" {
+		t.Skip("set SANDBOX_INTEGRATION=1 after building the sandbox image")
+	}
+	runner := NewRunner(DefaultConfig())
+	result, err := runner.Run(context.Background(), `#include <iostream>
+int main() { int x; std::cin >> x; std::cout << x * 2 << '\n'; }`, "21\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ExitCode != 0 || result.Stdout != "42\n" || result.TimedOut || result.OutputCapped {
+		t.Fatalf("unexpected sandbox result: %+v", result)
 	}
 }
 
@@ -122,4 +144,50 @@ func TestAttackSubmissions_ExistenceAndIntegrity(t *testing.T) {
 			t.Errorf("attack file %s is empty", f)
 		}
 	}
+}
+
+func TestDockerEnforcesSandboxLimits(t *testing.T) {
+	if os.Getenv("SANDBOX_INTEGRATION") != "1" {
+		t.Skip("set SANDBOX_INTEGRATION=1 after building the sandbox image")
+	}
+	t.Setenv("MODEL_API_KEY", "sandbox-test-canary")
+	for _, tc := range []struct {
+		file  string
+		check func(*RunResult) bool
+	}{
+		{"01_network.cpp", blocked},
+		{"02_cpu_limit.cpp", func(r *RunResult) bool {
+			return !r.TimedOut && !r.OOMKilled && (r.ExitCode == 137 || r.ExitCode == 152)
+		}},
+		{"03_wall_clock.cpp", func(r *RunResult) bool { return r.TimedOut && strings.Contains(r.Stdout, "Starting long sleep") }},
+		{"04_memory_limit.cpp", func(r *RunResult) bool { return r.OOMKilled && strings.Contains(r.Stdout, "Allocating large buffer") }},
+		{"05_process_limit.cpp", blocked},
+		{"06_output_size.cpp", func(r *RunResult) bool { return r.OutputCapped && len(r.Stdout) == DefaultMaxOutputBytes }},
+		{"07_non_root.cpp", blocked},
+		{"08_no_docker_socket.cpp", blocked},
+		{"09_no_secrets.cpp", blocked},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			source, err := os.ReadFile(filepath.Join("..", "..", "..", "tests", "sandbox_attacks", tc.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := NewRunner(DefaultConfig()).Run(context.Background(), string(source), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.check(result) {
+				t.Fatalf("exit=%d timeout=%t oom=%t capped=%t stdout bytes=%d stderr=%q",
+					result.ExitCode, result.TimedOut, result.OOMKilled, result.OutputCapped, len(result.Stdout), result.Stderr)
+			}
+			out, err := exec.Command("docker", "inspect", result.containerName).CombinedOutput()
+			if err == nil || !strings.Contains(strings.ToLower(string(out)), "no such object") {
+				t.Fatalf("container should have been removed: %v, %s", err, out)
+			}
+		})
+	}
+}
+
+func blocked(r *RunResult) bool {
+	return r.ExitCode == 1 && !r.TimedOut && strings.Contains(r.Stderr, "BLOCKED:")
 }

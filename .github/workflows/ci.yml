@@ -8,12 +8,12 @@ on:
     # "the CI run for the tag". Without this line a tag push starts nothing.
     tags: [pa2, pa3]
 
-# The workflow runs the unified `make check` plus the 9 Docker sandbox attack tests
-# in a real container runner as required by the PA#3 rubric.
 jobs:
   checks:
     name: checks
     runs-on: ubuntu-latest
+    env:
+      PA3_TEST_DATABASE_URL: postgres://leetkob:leetkob-local@127.0.0.1:54329/leetkob?sslmode=disable
     steps:
       - uses: actions/checkout@v4
 
@@ -46,4 +46,20 @@ jobs:
 
       - name: Run sandbox attack tests in Docker runner
         run: |
-          cd backend && go test -v ./internal/sandbox
+          cd backend && SANDBOX_INTEGRATION=1 go test -count=1 -v ./internal/sandbox
+
+      - name: Run the API and separate worker against PostgreSQL
+        run: |
+          docker compose up -d --wait postgres
+          python3 tests/pa3_flow.py
+
+      - name: Score offline checker output from the published dev set
+        run: |
+          out=$(mktemp)
+          docker run --rm --network none --memory 256m --pids-limit 64 -e MODEL_OFF=1 \
+            --mount "type=bind,src=$PWD/eval/dev-set,dst=/data,readonly" leetkob-checker:latest /data /dev/stdout > "$out"
+          test "$(wc -l < "$out")" -eq 102
+          status=0
+          node eval/dev-set/eval.mjs --data eval/dev-set --predictions "$out" --json "$out.summary.json" || status=$?
+          test "$status" -le 1
+          node -e 'const s = require(process.argv[1]); if (s.wrongful !== 0) process.exit(1)' "$out.summary.json"

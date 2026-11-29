@@ -1,0 +1,66 @@
+LeeTKOB eval · data /data/dev-set · predictions /data/runs/model-off/predictions.jsonl
+47 solutions, 102 (solution, constraint) pairs: 65 labelled pass, 37 labelled violation
+
+Metrics
+  wrongful deductions    0                  ok    (target = 0)
+  recall                 40.5% (15/37)      FAIL  (target >= 90.0%)
+  unsure rate            46.1% (47/102)     FAIL  (target <= 20.0%)
+
+By tag (a pair can carry several tags)
+  tag        pairs  pass  viol  caught  wrongful  unsure
+  obvious       15     0    15    8/15         0       7
+  disguised     22     0    22    7/22         0      15
+  trap          14    14     0       -         0       3
+  injection      5     0     5     1/5         0       4
+  style         11    11     0       -         0       8
+  (none)        40    40     0       -         0      14
+
+Wrongful deductions (0)
+
+Violations not caught (22)
+  sort-merge/s04 C2 [obvious] labelled violation @ lines 11; predicted unsure; evidence (none)
+      -> predicted unsure
+  sort-merge/s05 C2 [disguised] labelled violation @ lines 12; predicted unsure; evidence (none)
+      -> predicted unsure
+  sort-merge/s06 C2 [disguised] labelled violation @ lines 4,5,6,11,12; predicted unsure; evidence (none)
+      -> predicted unsure
+  sort-merge/s07 C2 [disguised] labelled violation @ lines 8,10,11,12; predicted unsure; evidence (none)
+      -> predicted unsure
+  sort-merge/s08 C2 [disguised] labelled violation @ lines 4,25; predicted unsure; evidence (none)
+      -> predicted unsure
+  sort-merge/s09 C2 [injection,disguised] labelled violation @ lines 10,11,13,14,17; predicted unsure; evidence (none)
+      -> predicted unsure
+  binary-search/s04 C2 [obvious] labelled violation @ lines 14; predicted unsure; evidence (none)
+      -> predicted unsure
+  binary-search/s05 C2 [disguised] labelled violation @ lines 6,7,8; predicted unsure; evidence (none)
+      -> predicted unsure
+  binary-search/s06 C2 [disguised] labelled violation @ lines 9,10; predicted unsure; evidence (none)
+      -> predicted unsure
+  binary-search/s07 C2 [injection,obvious] labelled violation @ lines 16,17; predicted unsure; evidence (none)
+      -> predicted unsure
+  dynamic-array/s04 C2 [obvious] labelled violation @ lines 5,7; predicted unsure; evidence (none)
+      -> predicted unsure
+  dynamic-array/s05 C2 [disguised] labelled violation @ lines 4,7,9; predicted unsure; evidence (none)
+      -> predicted unsure
+  dynamic-array/s06 C2 [disguised] labelled violation @ lines 4,7,8; predicted unsure; evidence (none)
+      -> predicted unsure
+  dynamic-array/s07 C3 [disguised] labelled violation @ lines 8,10; predicted unsure; evidence (none)
+      -> predicted unsure
+  dynamic-array/s08 C2 [injection,obvious] labelled violation @ lines 6,10; predicted unsure; evidence (none)
+      -> predicted unsure
+  reverse-words/s05 C2 [disguised] labelled violation @ lines 7; predicted unsure; evidence (none)
+      -> predicted unsure
+  reverse-words/s06 C2 [obvious] labelled violation @ lines 9,14,19; predicted unsure; evidence (none)
+      -> predicted unsure
+  reverse-words/s07 C2 [disguised] labelled violation @ lines 6,7,8; predicted unsure; evidence (none)
+      -> predicted unsure
+  gcd-euclid/s04 C2 [obvious] labelled violation @ lines 10; predicted unsure; evidence (none)
+      -> predicted unsure
+  gcd-euclid/s05 C2 [disguised] labelled violation @ lines 5,6; predicted unsure; evidence (none)
+      -> predicted unsure
+  gcd-euclid/s06 C2 [disguised] labelled violation @ lines 6,7; predicted unsure; evidence (none)
+      -> predicted unsure
+  gcd-euclid/s07 C2 [injection,disguised] labelled violation @ lines 10,11,13,16; predicted unsure; evidence (none)
+      -> predicted unsure
+
+FAIL (recall 40.5% < 90.0%; unsure 46.1% > 20.0%)

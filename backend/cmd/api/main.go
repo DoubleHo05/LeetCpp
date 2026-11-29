@@ -1,21 +1,32 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"os"
 	"time"
 
 	"github.com/DoubleHo05/LeetCpp/backend/internal/api"
+	"github.com/DoubleHo05/LeetCpp/backend/internal/appdb"
 )
 
 func main() {
 	addr := os.Getenv("API_ADDR")
 	if addr == "" {
-		addr = ":8080"
+		port := os.Getenv("PORT")
+		if port == "" {
+			port = "8080"
+		}
+		addr = ":" + port
 	}
 
-	store := api.NewInMemoryStore()
+	db, err := appdb.Open()
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+	store := api.NewPostgresStore(db)
 	auth := api.BearerAuthenticator{Tokens: map[string]*api.User{
 		// Test accounts required by rubric & PA3.md:
 		// 1 admin, 2 TAs in two different classes, 2 students in the first TA's class
@@ -27,6 +38,16 @@ func main() {
 	}}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := db.PingContext(ctx); err != nil {
+			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.Handle("GET /labs/{labId}", api.NewGetLabHandler(store, auth))
 	mux.Handle("POST /labs", api.NewCreateLabHandler(store, auth))
 	mux.Handle("POST /labs/{labId}/submissions", api.NewSubmitHandler(store, auth, time.Now))
 	mux.Handle("GET /labs/{labId}/review-queue", api.NewReviewQueueHandler(store, auth))
@@ -35,5 +56,8 @@ func main() {
 	mux.Handle("GET /submissions/{submissionId}", api.NewGetSubmissionStatusHandler(store, auth))
 
 	log.Printf("LeeTKOB API listening on %s", addr)
-	log.Fatal(http.ListenAndServe(addr, mux))
+	server := &http.Server{
+		Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute,
+	}
+	log.Fatal(server.ListenAndServe())
 }

@@ -272,3 +272,40 @@ complete without rewriting anything.
 
 **Tool:** API Handler, Go contract test.
 **What:** Implemented `POST /labs/{labId}/publish`. If any submission in the lab has unreviewed verdicts (`reviewed_by_ta == false` for `violation` or `unsure`), the endpoint strictly refuses with `409 Conflict` (type: `unreviewed-verdicts-remain`). Marks cannot be published to students without human TA review.
+
+## 2026-11-29 #20 — Changed: queue storage, sandbox verification, and offline evaluation
+
+**Tool:** Codex, Go and Docker test runners, PostgreSQL, and the published Node evaluator.
+**Changed:** Replaced separate in-memory stores with the same PostgreSQL queue. The local walkthrough
+stopped the worker, submitted three official sort-merge solutions through the API, started the worker,
+and checked six durable verdicts after another restart. The Docker isolation checks now compile and
+run all nine existing fixtures. Compared the copied course dataset byte for byte and verified both
+rubric hash prefixes before scoring. The first model-off run flagged two local functions under a
+`using namespace` directive. Added scope-aware declaration handling and verified zero wrongful
+deductions without changing any published files.
+**Rejected:** Treating the local run as public-deployment evidence, and filling in provider IDs for
+the offline run. The public URLs and real-model report remain pending.
+
+## 2026-11-29 #21 — Changed: provider and pricing
+
+**Tool:** Codex and Google Gemini API documentation.
+**Changed:** Replaced the retired Gemini 1.5 Flash configuration with Gemini 3.5 Flash-Lite.
+At standard rates, 800 input tokens at $0.30 per million and 50 output tokens at $2.50 per
+million give `(800 × 0.30 + 50 × 2.50) / 1,000,000 = $0.000365` per call.
+For 80 submissions, `80 × $0.000365 = $0.0292` with one semantic constraint or twice that,
+`$0.0584`, with two. These estimates use assumed token counts.
+[Provider pricing](https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite)
+
+## 2026-11-29 #22 — Changed: resumed the real-model dev-set run after rate limiting
+
+**Tool:** Codex, Gemini Developer API, and the unchanged course evaluator.
+**Changed:** Gemini returned HTTP 429 after 16 successful responses. Added a
+checkpoint so the next attempt retained completed predictions and appended the
+remaining pairs, and spaced model requests six seconds apart. The final log has
+48 successful provider requests for 47 unique semantic pairs, one extra successful
+attempt for a pair whose prediction had not yet been written, and one rate-limited
+attempt. Estimated token cost for the 48 successful requests was $0.01794 at
+standard rates. The report records one wrongful deduction, 67.6% recall, and 12.7%
+unsure. Kept the published labels and the original predictions.
+**Rejected:** Starting over and discarding the completed predictions or the
+rate-limit incident from the audit trail.
