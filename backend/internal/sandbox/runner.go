@@ -236,7 +236,30 @@ func (r *Runner) Run(ctx context.Context, code, input string) (result *RunResult
 		return nil, fmt.Errorf("read sandbox exit status: %w", err)
 	}
 	result.OOMKilled = fields[1] == "true"
+	if result.ExitCode == 137 && !result.OOMKilled {
+		// Dockerd can publish the exit before it processes the cgroup OOM event.
+		// Match the event by container name to distinguish it from a CPU-limit kill.
+		result.OOMKilled = oomEvent(ctx, name)
+	}
 	return result, nil
+}
+
+func oomEvent(ctx context.Context, name string) bool {
+	const grace = 750 * time.Millisecond
+	until := time.Now().Add(grace).UTC().Format(time.RFC3339Nano)
+	eventCtx, cancel := context.WithTimeout(ctx, grace+time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(eventCtx, "docker", "events",
+		"--since", "1m", "--until", until,
+		"--filter", "type=container", "--filter", "event=oom", "--filter", "container="+name,
+		"--format", "{{.Action}}",
+	).Output()
+	for _, event := range strings.Fields(string(out)) {
+		if event == "oom" {
+			return true
+		}
+	}
+	return false
 }
 
 type limitedOutput struct {
