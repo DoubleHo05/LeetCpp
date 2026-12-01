@@ -105,11 +105,12 @@ def exercise(base, worker, env):
         request(base, f"/submissions/{sid}", "student-2", 404)
 
     verdicts = request(base, queue, "ta-class-a", 200)["items"]
-    assert len(verdicts) == 6, verdicts
-    assert len({(v["submissionId"], v["constraintId"]) for v in verdicts}) == 6
+    assert len(verdicts) == 5, verdicts
+    assert len({(v["submissionId"], v["constraintId"]) for v in verdicts}) == 5
     by_pair = {(v["submissionId"], v["constraintId"]): v for v in verdicts}
-    assert by_pair[submitted["s01"], "C1"]["verdict"] == "pass"
-    assert by_pair[submitted["s09"], "C1"]["verdict"] == "pass"
+    passes = [v for v in verdicts if v["verdict"] == "pass"]
+    assert len(passes) == 1 and passes[0]["constraintId"] == "C1"
+    assert passes[0]["submissionId"] in (submitted["s01"], submitted["s09"])
     violated = by_pair[submitted["s04"], "C1"]
     assert violated["verdict"] == "violation" and violated["defaultDeduction"] == 3
     assert any(e["line"] == 11 and "sort(" in e["text"] for e in violated["evidence"])
@@ -122,7 +123,7 @@ def exercise(base, worker, env):
         submit(base, team_lab, source, "student-2", source.stem, 201)["id"]
         for source in sorted((team / "solutions" / "team-cases").glob("*.cpp"))
     ]
-    assert len(team_submissions) == 5
+    assert len(team_submissions) == 10
 
     def team_accepted():
         states = [request(base, f"/submissions/{sid}", "student-2", 200) for sid in team_submissions]
@@ -144,8 +145,10 @@ def exercise(base, worker, env):
     for verdict in verdicts:
         request(base, f"/verdicts/{verdict['verdictId']}/review", "ta-class-a", 200,
                 data={"deduction": 3 if verdict == violated else 0})
+    request(base, publish, "student-1", 403, data=b"")
+    request(base, publish, "ta-class-b", 404, data=b"")
     request(base, publish, "ta-class-a", 200, data=b"")
-    print("PA#3 separate API/worker flow passed, including all five team solutions")
+    print("API/worker flow passed, including the sampled review queue and ten team solutions")
 
 
 def main():
