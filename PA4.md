@@ -89,3 +89,14 @@ Commit `0bb5153` sends each nonblank source line as a numbered JSON evidence
 record, preserving its original line number and indentation. The judge asks
 the model to trace executed operations and assess only the current constraint.
 The validator still checks every cited line against the submission.
+
+### Dev-set result after the checker change
+
+One local Gemini 3.5 Flash Lite run on `0bb5153` produced 102 predictions.
+The published evaluator returned **PASS** with **0 wrongful deductions** on
+65 compliant pairs, **100% recall (37/37)** and **0% unsure (0/102)**.
+The checker resumed after one provider HTTP 503 with seven predictions already
+saved. The audit records 47 distinct successful provider request IDs and 55
+hard-rule decisions. Re-scoring the saved predictions reproduced the result.
+The three-run variability measurements above apply to the earlier checker.
+[Predictions and provider audit](eval/runs/pa4-0bb5153/)
