@@ -30,6 +30,21 @@ func CleanCodeAndStripComments(code string) string {
 // ValidateModelOutput parses and strictly validates LLM output against the schema and source code.
 // If any check fails (syntax error, unknown verdict, evidence mismatch), it falls back to "unsure".
 func ValidateModelOutput(rawJSON string, originalCode string, expectedConstraint string) (string, []api.EvidenceLine) {
+	// encoding/json normally accepts repeated and case-insensitive field names.
+	keys := json.NewDecoder(strings.NewReader(rawJSON))
+	if first, err := keys.Token(); err != nil || first != json.Delim('{') {
+		return "unsure", nil
+	}
+	seen := make(map[string]bool)
+	for keys.More() {
+		key, err := keys.Token()
+		name, ok := key.(string)
+		var value json.RawMessage
+		if err != nil || !ok || seen[name] || (name != "constraint" && name != "verdict" && name != "evidence") || keys.Decode(&value) != nil {
+			return "unsure", nil
+		}
+		seen[name] = true
+	}
 	decoder := json.NewDecoder(strings.NewReader(rawJSON))
 	decoder.DisallowUnknownFields()
 	var output RawModelOutput
