@@ -273,7 +273,9 @@ export default function Home() {
                   </h3>
                   <p>{item.constraintText}</p>
                   {item.reason === "lab_cost_cap" && (
-                    <p>The remaining lab budget could not cover a model call.</p>
+                    <p>
+                      The remaining lab budget could not cover a model call.
+                    </p>
                   )}
                   <p>
                     Submission {item.submissionId} · Default deduction{" "}
