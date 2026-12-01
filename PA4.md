@@ -24,3 +24,24 @@ queued verdict has been reviewed before it changes the publication state.
 The test calls Publish directly as a student (403), a TA from another class
 (404), and the class TA before and after completing review (409 then 200).
 [API test](backend/internal/api/human_gate_test.go)
+
+### PostgreSQL integration result
+
+PostgreSQL 17.12 passed three consecutive runs of the HTTP handler and
+database integration test at commit `957cf9e`. Each run applied the embedded
+migrations to a new schema and processed one queued job through the PostgreSQL
+store. The four review items comprised two of eleven passes, one unsure verdict
+and one violation. Publish returned 409 while judging was pending and before
+each remaining review, 403 for the student and 404 for the other TA. After the
+class TA received 200, the database held a published lab with nine unsampled
+passes still marked unreviewed. The test supplies verdicts at job completion.
+It exercises the API handlers and database without compiling C++ or calling
+the model. [Integration test](backend/internal/api/postgres_human_gate_test.go)
+
+From `backend/`, set `PA4_TEST_DATABASE_URL` to a disposable local PostgreSQL
+database and run `go test -v -count=3 -run '^TestPostgresHumanGate$' ./internal/api`.
+
+## Repeated dev-set evaluation
+
+Pending a real-model run with a working Gemini key. There are currently no
+PA04 measurements for changed verdicts, recall range or unsure-rate range.

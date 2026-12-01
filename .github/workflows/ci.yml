@@ -90,6 +90,8 @@ jobs:
       - name: Run the API and separate worker against PostgreSQL
         run: |
           docker compose up -d --wait postgres
+          (cd backend && PA4_TEST_DATABASE_URL="$PA3_TEST_DATABASE_URL" go test -count=1 -run '^TestPostgresHumanGate$' ./internal/api)
+          (cd backend && DATABASE_URL="$PA3_TEST_DATABASE_URL" go run ./cmd/migrate)
           python3 tests/pa3_flow.py
 
       - name: Score offline checker output from the published dev set
