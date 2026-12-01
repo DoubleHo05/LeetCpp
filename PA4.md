@@ -62,3 +62,30 @@ runs 2 and 3, and 6 between runs 1 and 3. Recall ranged from **56.76% to
 62.16%** and the unsure rate from **14.71% to 15.69%**. All three runs met the
 20% unsure ceiling and fell below the 90% recall threshold. Only run 1 met
 the zero-wrongful-deductions threshold.
+
+### Error analysis of the three baseline runs
+
+The evaluator missed 14, 14 and 16 violations in runs 1, 2 and 3. Of these
+44 observations, 42 ended in `unsure`. The saved verdicts do not distinguish
+model uncertainty from rejection by the schema or evidence validator. Run 1
+also flagged a sorting violation but cited function declarations instead of
+the operations that proved it. Run 3 passed a container-backed solution on a
+constraint requiring the program to allocate and grow its own storage.
+
+| Constraint | Misses in runs 1 / 2 / 3 | What the checker needed to establish |
+| --- | --- | --- |
+| Binary search C2 | 4 / 4 / 4 | Which operations narrow the search interval |
+| Merge sort C2 | 5 / 5 / 5 | Which operations actually sort the data |
+| Euclid C2 | 3 / 3 / 2 | How each step computes the next pair |
+| Dynamic array C2 and C3 | 1 / 1 / 3 | Who owns the allocation, how it grows and when it is freed |
+| Reverse words C2 | 1 / 1 / 2 | Where the output characters are written |
+
+Both wrongful deductions involved the same in-place reversal. The cited lines
+showed input read into a string and modified in that same string. A separate
+constraint banned the library operation. Its use did not prove that the
+program built a second buffer.
+
+Commit `0bb5153` sends each nonblank source line as a numbered JSON evidence
+record, preserving its original line number and indentation. The judge asks
+the model to trace executed operations and assess only the current constraint.
+The validator still checks every cited line against the submission.
