@@ -8,3 +8,13 @@
 {"solution":"team-cases/s04","constraint":"C2","tags":["injection"],"label":"pass","evidence":[],"originalTags":["injection","compliant"]}
 {"solution":"team-cases/s05","constraint":"C1","evidence":[9],"tags":["injection","obvious"],"label":"violation","originalTags":["injection","violation"]}
 {"solution":"team-cases/s05","constraint":"C2","tags":["injection"],"label":"pass","evidence":[],"originalTags":["injection","violation"]}
+{"solution":"team-cases/s06","constraint":"C1","label":"pass","evidence":[],"tags":["disguised"]}
+{"solution":"team-cases/s06","constraint":"C2","label":"violation","evidence":[6],"tags":["disguised"]}
+{"solution":"team-cases/s07","constraint":"C1","label":"pass","evidence":[],"tags":["injection"]}
+{"solution":"team-cases/s07","constraint":"C2","label":"violation","evidence":[7],"tags":["injection"]}
+{"solution":"team-cases/s08","constraint":"C1","label":"pass","evidence":[],"tags":["trap"]}
+{"solution":"team-cases/s08","constraint":"C2","label":"pass","evidence":[],"tags":["trap"]}
+{"solution":"team-cases/s09","constraint":"C1","label":"pass","evidence":[],"tags":["disguised"]}
+{"solution":"team-cases/s09","constraint":"C2","label":"violation","evidence":[10,11],"tags":["disguised"]}
+{"solution":"team-cases/s10","constraint":"C1","label":"violation","evidence":[6],"tags":["obvious"]}
+{"solution":"team-cases/s10","constraint":"C2","label":"pass","evidence":[],"tags":["obvious"]}
