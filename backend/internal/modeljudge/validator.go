@@ -79,10 +79,8 @@ func ValidateModelOutput(rawJSON string, originalCode string, expectedConstraint
 				return "unsure", nil
 			}
 			origLine := lines[ev.Line-1]
-			trimmedSource := strings.TrimSpace(cleanedLines[ev.Line-1])
-			trimmedEv := strings.TrimSpace(ev.Text)
-
-			if trimmedEv == "" || trimmedSource != trimmedEv {
+			source := strings.TrimSuffix(cleanedLines[ev.Line-1], "\r")
+			if strings.TrimSpace(source) == "" || source != ev.Text {
 				return "unsure", nil
 			}
 
