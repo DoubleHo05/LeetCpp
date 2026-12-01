@@ -43,5 +43,22 @@ database and run `go test -v -count=3 -run '^TestPostgresHumanGate$' ./internal/
 
 ## Repeated dev-set evaluation
 
-Pending a real-model run with a working Gemini key. There are currently no
-PA04 measurements for changed verdicts, recall range or unsure-rate range.
+All three local runs used the published dev set, the same checker binary built
+from `8d4e8aba78457dbfaac84a1e046d6127cfd2c33e`, and Gemini 3.5 Flash Lite.
+Each run produced predictions for all 102 pairs. Hard rules decided 55 pairs
+per run. The other 47 went to Gemini, with 141 distinct provider request IDs
+across the three runs. Run 3 resumed after 41 saved predictions following a
+connection failure. The failed request was retried.
+
+| Run | Wrongful deductions | Recall | Unsure rate | Gate |
+| --- | ---: | ---: | ---: | --- |
+| [1](eval/runs/pa4-8d4e8ab/run-1/) | 0 | 23/37 (62.16%) | 15/102 (14.71%) | Fail |
+| [2](eval/runs/pa4-8d4e8ab/run-2/) | 1 | 23/37 (62.16%) | 15/102 (14.71%) | Fail |
+| [3](eval/runs/pa4-8d4e8ab/run-3/) | 1 | 21/37 (56.76%) | 16/102 (15.69%) | Fail |
+
+**7 of 102 pairs changed verdict** at least once. Comparing the verdict for
+each (solution, constraint) pair gave 4 changes between runs 1 and 2, 4 between
+runs 2 and 3, and 6 between runs 1 and 3. Recall ranged from **56.76% to
+62.16%** and the unsure rate from **14.71% to 15.69%**. All three runs met the
+20% unsure ceiling and fell below the 90% recall threshold. Only run 1 met
+the zero-wrongful-deductions threshold.
