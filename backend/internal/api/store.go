@@ -210,7 +210,7 @@ func (s *InMemoryStore) ListLabsByClass(classID string) []*Lab {
 	return res
 }
 
-// PublishLab marks a lab as published only if all verdicts have been reviewed.
+// PublishLab requires judging to finish and the sampled queue to be reviewed.
 func (s *InMemoryStore) PublishLab(labID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -228,10 +228,10 @@ func (s *InMemoryStore) PublishLab(labID string) error {
 		if sub.Status == "queued" || sub.Status == "judging" {
 			return fmt.Errorf("cannot publish: submission %s is awaiting judging", sub.ID)
 		}
-		for _, v := range s.verdicts {
-			if v.SubmissionID == sub.ID && !v.ReviewedByTA {
-				return fmt.Errorf("cannot publish: unreviewed verdict %s for submission %s", v.ID, sub.ID)
-			}
+	}
+	for _, item := range s.reviewItemsLocked(labID) {
+		if !item.Reviewed {
+			return fmt.Errorf("cannot publish: unreviewed verdict %s", item.VerdictID)
 		}
 	}
 
@@ -478,6 +478,10 @@ func (s *InMemoryStore) ReviewVerdictAs(verdictID string, deduction float64, use
 func (s *InMemoryStore) ReviewItems(labID string) ([]ReviewItem, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.reviewItemsLocked(labID), nil
+}
+
+func (s *InMemoryStore) reviewItemsLocked(labID string) []ReviewItem {
 	constraints := make(map[string]*Constraint, len(s.constraints[labID]))
 	for _, constraint := range s.constraints[labID] {
 		constraints[constraint.ID] = constraint
@@ -501,7 +505,7 @@ func (s *InMemoryStore) ReviewItems(labID string) ([]ReviewItem, error) {
 		}
 		items = append(items, item)
 	}
-	return items, nil
+	return sampleReviewQueue(labID, items)
 }
 
 // LogModelCall saves an audit entry for an LLM call.

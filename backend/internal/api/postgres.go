@@ -105,16 +105,22 @@ func (s *PostgresStore) PublishLab(labID string) error {
 		err := tx.QueryRow(`
 			SELECT EXISTS (
 				SELECT 1 FROM submissions s
-				WHERE s.lab_id = $1 AND (
-					s.status IN ('queued', 'judging') OR
-					EXISTS (SELECT 1 FROM verdicts v WHERE v.submission_id = s.id AND NOT v.reviewed_by_ta)
-				)
+				WHERE s.lab_id = $1 AND s.status IN ('queued', 'judging')
 			)`, labID).Scan(&pending)
 		if err != nil {
 			return err
 		}
 		if pending {
 			return errors.New("cannot publish while submissions or verdicts await review")
+		}
+		queue, err := readReviewQueue(tx, labID)
+		if err != nil {
+			return err
+		}
+		for _, item := range queue {
+			if !item.Reviewed {
+				return errors.New("cannot publish while verdicts await review")
+			}
 		}
 		_, err = tx.Exec("UPDATE labs SET published = true WHERE id = $1", labID)
 		return err
@@ -305,10 +311,16 @@ func updateJob(tx *sql.Tx, job *Job, status string) (string, error) {
 }
 
 func (s *PostgresStore) ReviewItems(labID string) ([]ReviewItem, error) {
-	rows, err := s.db.Query(`
-		SELECT v.id, s.id, s.student_id, c.id, c.text, v.verdict, v.evidence, c.deduction, v.deduction_applied, v.reviewed_by_ta, v.reason
+	return readReviewQueue(s.db, labID)
+}
+
+func readReviewQueue(db interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, labID string) ([]ReviewItem, error) {
+	rows, err := db.Query(`
+		SELECT v.id, s.id, s.student_id, v.constraint_id, COALESCE(c.text, ''), v.verdict, v.evidence, COALESCE(c.deduction, 0), v.deduction_applied, v.reviewed_by_ta, v.reason
 		FROM submissions s JOIN verdicts v ON v.submission_id = s.id
-		JOIN constraints c ON c.lab_id = s.lab_id AND c.id = v.constraint_id
+		LEFT JOIN constraints c ON c.lab_id = s.lab_id AND c.id = v.constraint_id
 		WHERE s.lab_id = $1 ORDER BY s.created_at, s.id, c.id`, labID)
 	if err != nil {
 		return nil, err
@@ -327,7 +339,10 @@ func (s *PostgresStore) ReviewItems(labID string) ([]ReviewItem, error) {
 		}
 		items = append(items, item)
 	}
-	return items, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return sampleReviewQueue(labID, items), nil
 }
 
 func (s *PostgresStore) ReviewVerdictAs(id string, deduction float64, user *User) error {
