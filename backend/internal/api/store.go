@@ -42,6 +42,7 @@ type EvidenceLine struct {
 
 // Verdict represents a judgment on a (submission, constraint) pair.
 type Verdict struct {
+	Reason           string         `json:"reason,omitempty"`
 	ID               string         `json:"id"`
 	SubmissionID     string         `json:"submissionId"`
 	ConstraintID     string         `json:"constraintId"`
@@ -97,6 +98,8 @@ type Submission struct {
 
 // Store is the persistence the system needs.
 type Store interface {
+	ReserveModelBudget(labID string, amount, limit int64) (bool, error)
+	RefundModelBudget(labID string, amount int64) error
 	Lab(id string) (*Lab, bool)
 	CreateLab(lab *Lab, constraints []*Constraint) error
 	PublishLab(labID string) error
@@ -124,6 +127,7 @@ type idemRecord struct {
 
 // InMemoryStore is a Store safe for concurrent use.
 type InMemoryStore struct {
+	modelBudget map[string]int64
 	mu          sync.Mutex
 	labs        map[string]*Lab
 	subs        map[string]*Submission
@@ -138,6 +142,7 @@ type InMemoryStore struct {
 // NewInMemoryStore returns an empty store.
 func NewInMemoryStore() *InMemoryStore {
 	return &InMemoryStore{
+		modelBudget: make(map[string]int64),
 		labs:        map[string]*Lab{},
 		subs:        map[string]*Submission{},
 		idem:        map[string]idemRecord{},
@@ -147,6 +152,23 @@ func NewInMemoryStore() *InMemoryStore {
 		verdictByID: map[string]*Verdict{},
 		callLogs:    []*ModelCallLog{},
 	}
+}
+
+func (s *InMemoryStore) ReserveModelBudget(labID string, amount, limit int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.modelBudget[labID]+amount > limit {
+		return false, nil
+	}
+	s.modelBudget[labID] += amount
+	return true, nil
+}
+
+func (s *InMemoryStore) RefundModelBudget(labID string, amount int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.modelBudget[labID] -= amount
+	return nil
 }
 
 // AddLab inserts or replaces a lab.
@@ -467,6 +489,7 @@ func (s *InMemoryStore) ReviewItems(labID string) ([]ReviewItem, error) {
 			continue
 		}
 		item := ReviewItem{
+			Reason:    verdict.Reason,
 			VerdictID: verdict.ID, SubmissionID: sub.ID, StudentID: sub.StudentID,
 			ConstraintID: verdict.ConstraintID, Verdict: verdict.Verdict,
 			Evidence:         append([]EvidenceLine{}, verdict.Evidence...),

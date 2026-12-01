@@ -206,6 +206,9 @@ func processProblem(problem, solutions string, client modeljudge.LLMClient, writ
 		return err
 	}
 	count := 0
+	store := api.NewInMemoryStore()
+	store.AddLab(&api.Lab{ID: problemID, Statement: string(statement)})
+	judge := modeljudge.NewSemanticJudge(store, client, 15*time.Second)
 	for _, entry := range entries {
 		ext := filepath.Ext(entry.Name())
 		if entry.IsDir() || !strings.EqualFold(ext, ".cpp") {
@@ -217,9 +220,6 @@ func processProblem(problem, solutions string, client modeljudge.LLMClient, writ
 		if err != nil {
 			return err
 		}
-		store := api.NewInMemoryStore()
-		store.AddLab(&api.Lab{ID: problemID, Statement: string(statement)})
-		judge := modeljudge.NewSemanticJudge(store, client, 15*time.Second)
 		sub := &api.Submission{ID: solutionID, LabID: problemID, Code: string(code)}
 		for _, constraint := range constraints {
 			key := pair{solutionID, constraint.ID}

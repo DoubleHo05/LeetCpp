@@ -10,6 +10,7 @@ import (
 
 // ReviewItem is a single item in the TA review queue.
 type ReviewItem struct {
+	Reason           string         `json:"reason,omitempty"`
 	VerdictID        string         `json:"verdictId"`
 	SubmissionID     string         `json:"submissionId"`
 	StudentID        string         `json:"studentId"`

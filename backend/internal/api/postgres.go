@@ -18,6 +18,21 @@ func NewPostgresStore(db *sql.DB) *PostgresStore {
 
 var _ Store = (*PostgresStore)(nil)
 
+func (s *PostgresStore) ReserveModelBudget(labID string, amount, limit int64) (bool, error) {
+	result, err := s.db.Exec(`UPDATE labs SET model_budget_used_micros = model_budget_used_micros + $2
+		WHERE id = $1 AND model_budget_used_micros + $2 <= $3`, labID, amount, limit)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
+}
+
+func (s *PostgresStore) RefundModelBudget(labID string, amount int64) error {
+	_, err := s.db.Exec(`UPDATE labs SET model_budget_used_micros = model_budget_used_micros - $2 WHERE id = $1`, labID, amount)
+	return err
+}
+
 func (s *PostgresStore) transaction(apply func(*sql.Tx) error) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -254,9 +269,9 @@ func (s *PostgresStore) FinishJob(job *Job, result string, testResults []string,
 				return err
 			}
 			if _, err := tx.Exec(`
-				INSERT INTO verdicts (id, submission_id, constraint_id, verdict, evidence)
-				VALUES ($1, $2, $3, $4, $5) ON CONFLICT (submission_id, constraint_id) DO NOTHING`,
-				newID(), submissionID, verdict.ConstraintID, verdict.Verdict, evidence); err != nil {
+				INSERT INTO verdicts (id, submission_id, constraint_id, verdict, evidence, reason)
+				VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (submission_id, constraint_id) DO NOTHING`,
+				newID(), submissionID, verdict.ConstraintID, verdict.Verdict, evidence, verdict.Reason); err != nil {
 				return err
 			}
 		}
@@ -291,7 +306,7 @@ func updateJob(tx *sql.Tx, job *Job, status string) (string, error) {
 
 func (s *PostgresStore) ReviewItems(labID string) ([]ReviewItem, error) {
 	rows, err := s.db.Query(`
-		SELECT v.id, s.id, s.student_id, c.id, c.text, v.verdict, v.evidence, c.deduction, v.deduction_applied, v.reviewed_by_ta
+		SELECT v.id, s.id, s.student_id, c.id, c.text, v.verdict, v.evidence, c.deduction, v.deduction_applied, v.reviewed_by_ta, v.reason
 		FROM submissions s JOIN verdicts v ON v.submission_id = s.id
 		JOIN constraints c ON c.lab_id = s.lab_id AND c.id = v.constraint_id
 		WHERE s.lab_id = $1 ORDER BY s.created_at, s.id, c.id`, labID)
@@ -304,7 +319,7 @@ func (s *PostgresStore) ReviewItems(labID string) ([]ReviewItem, error) {
 		var item ReviewItem
 		var evidence []byte
 		if err := rows.Scan(&item.VerdictID, &item.SubmissionID, &item.StudentID, &item.ConstraintID,
-			&item.ConstraintText, &item.Verdict, &evidence, &item.DefaultDeduction, &item.AppliedDeduction, &item.Reviewed); err != nil {
+			&item.ConstraintText, &item.Verdict, &evidence, &item.DefaultDeduction, &item.AppliedDeduction, &item.Reviewed, &item.Reason); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(evidence, &item.Evidence); err != nil {
