@@ -177,3 +177,20 @@ the checker's configured rates. [Marking credential rehearsal](eval/runs/pa4-e00
 Commit `244d8d0` spaces CI model requests nine seconds apart and resumes from
 the checkpoint after rate limiting, HTTP 503, or a deadline error. It retains
 the evaluator's exit status and the separate jobs for both datasets.
+[PR verification run](https://github.com/DoubleHo05/LeetCpp/actions/runs/46905553158)
+
+### Three runs on the submission checker
+
+All three runs used the same binary built from `e00aa94`. Subsequent commits
+change the CI wrapper and submission documents. Each run has 102 predictions,
+47 distinct Gemini response IDs and 55 hard-rule decisions.
+
+| Run | Wrongful | Recall | Unsure | Estimated dev-set cost |
+| --- | ---: | ---: | ---: | ---: |
+| [1](eval/runs/pa4-e00aa94/run-1/) | 0 | 37/37 (100%) | 0/102 (0%) | USD 0.02070 |
+| [2](eval/runs/pa4-e00aa94/run-2/) | 0 | 37/37 (100%) | 0/102 (0%) | USD 0.02085 |
+| [3](eval/runs/pa4-e00aa94/run-3/) | 0 | 37/37 (100%) | 0/102 (0%) | USD 0.02058 |
+
+**0/102 pairs changed verdict** across the three runs. The recall range was
+**100%–100%** and the unsure range was **0%–0%**. The cost estimates are from
+successful model responses on the dev set.
