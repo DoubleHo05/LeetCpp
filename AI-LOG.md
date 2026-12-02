@@ -337,3 +337,7 @@ the earlier passing team-case job and the failed dev prediction steps.
 
 **Rejected:** Counting a prediction-generation failure as a PR blocked by
 an evaluator score. The GitHub API still reported the PR as mergeable.
+
+The new Gemini run stopped at its first semantic pair after four attempts
+with HTTP 503 and timeout errors. Retained the earlier complete runs as
+the reported measurements.

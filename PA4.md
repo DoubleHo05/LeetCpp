@@ -162,3 +162,8 @@ saved. The audit records 47 distinct successful provider request IDs and 55
 hard-rule decisions. Re-scoring the saved predictions reproduced the result.
 The three-run variability measurements above apply to the earlier checker.
 [Predictions and provider audit](eval/runs/pa4-0bb5153/)
+
+On December 2, a fresh run on `e00aa94` stopped at its first semantic pair
+after four attempts. Gemini returned HTTP 503 twice and the request timed
+out twice. The checker kept the one hard-rule prediction in its checkpoint.
+No complete evaluation was produced for that revision.
