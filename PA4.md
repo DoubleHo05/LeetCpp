@@ -10,16 +10,23 @@ A maintainer can review the changes and run them from a branch in this
 repository to get the real-model result. [Workflow](.github/workflows/ci.yml)
 
 The marking checker needs access to `generativelanguage.googleapis.com` and
-the dedicated `MODEL_API_KEY` supplied through the separate `marking.env`.
+the `MODEL_API_KEY` supplied through the separate `marking.env`.
 [Marking command](README.md#pa-4-marking-command) ·
 [Tag CI](https://github.com/DoubleHo05/LeetCpp/actions/workflows/ci.yml?query=branch%3Apa4)
 
 The saved passing dev-only run used about **USD 0.02099** at the checker’s
-configured token rates. On December 2, GitHub reported `checks` as the required
-branch-protection check and listed no `MODEL_API_KEY` Actions secret. The
-required eval checks, combined cost of both CI datasets, blocked PR, and
-final tag run remain outstanding. The local red baseline was `8d4e8ab`, and the
-checker fix was `0bb5153`. [Passing run audit](eval/runs/pa4-0bb5153/model-calls.jsonl)
+configured token rates. The local red baseline was `8d4e8ab`, and the checker
+fix was `0bb5153`. [Passing run audit](eval/runs/pa4-0bb5153/model-calls.jsonl)
+
+The public checks for [PR #8](https://github.com/DoubleHo05/LeetCpp/pull/8)
+show that the team-case evaluator passed on `b4dde0d` and that the dev-set job
+stopped at Generate predictions. On `e00aa94`, both model jobs stopped at
+Generate predictions and the separate `checks` job passed. The GitHub API
+reported the PR as mergeable with state `unstable`. Enforcement of the eval
+checks as required checks, a PR blocked by the evaluator's score, and a
+combined CI model cost remain unverified.
+[First PR run](https://github.com/DoubleHo05/LeetCpp/actions/runs/46858819748) ·
+[Retry PR run](https://github.com/DoubleHo05/LeetCpp/actions/runs/46861398719)
 
 The checker image built locally and wrote 102 valid JSONL predictions in a
 network-disabled model-off rehearsal. The original evaluator reproduced the
@@ -34,6 +41,10 @@ sandbox. It checked that the TA's deduction was absent before Publish, that
 the owner saw both a three-point and a zero-point published deduction on the
 respective submissions afterward, and that another student received 404.
 [Walkthrough](tests/pa3_flow.py)
+
+The hosted PA03 walkthrough was recorded at `e29e264`. The current PA04
+deployment revision and availability have not been verified.
+[PA03 hosting evidence](https://github.com/DoubleHo05/LeetCpp/blob/e29e264/PA3.md)
 
 The five offline guardrail tests each detected an intentional regression in a
 disposable source copy. The tests caught accepting a duplicate constraint

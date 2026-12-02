@@ -326,3 +326,14 @@ the old three-run series as evidence of final-checker stability. Rescoring the
 saved predictions confirmed 37 of 37 violations, zero wrongful deductions, and
 zero unsure verdicts for one local run. The self-assessment labels the estimate
 and identifies the missing GitHub and deployment evidence.
+
+## 2026-12-02 #24 — Verify the handoff and CI evidence
+
+**Tools:** Codex, Git, GitHub Actions status, and `make check`.
+
+**Changed:** Verified lint, formatting, type checks and tests on a clean
+checkout of `e00aa94`. Updated the report with both runs of PR #8, including
+the earlier passing team-case job and the failed dev prediction steps.
+
+**Rejected:** Counting a prediction-generation failure as a PR blocked by
+an evaluator score. The GitHub API still reported the PR as mergeable.
