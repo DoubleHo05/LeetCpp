@@ -34,6 +34,8 @@ jobs:
           MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
           DATASET: ${{ matrix.dataset }}
           CHECKER_RESUME: "1"
+          # PR and tag workflows can overlap on the same 15 RPM project.
+          CHECKER_MODEL_INTERVAL: "9s"
         run: |
           test -n "$MODEL_API_KEY" || { echo "A trusted run with MODEL_API_KEY is required"; exit 1; }
           log="$RUNNER_TEMP/checker.log"
@@ -45,12 +47,12 @@ jobs:
             fi
 
             cat "$log"
-            if [ "$attempt" -eq 3 ] || ! grep -Fq 'model provider HTTP status 503' "$log"; then
+            if [ "$attempt" -eq 3 ] || ! grep -Eq 'model provider HTTP status (429|503)|model_error: .*context deadline exceeded' "$log"; then
               exit 1
             fi
 
             delay=$((15 * attempt))
-            echo "Gemini returned HTTP 503. Resuming predictions in ${delay}s."
+            echo "Transient Gemini error. Resuming predictions in ${delay}s."
             sleep "$delay"
           done
       - name: Score predictions
