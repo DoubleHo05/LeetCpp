@@ -309,3 +309,20 @@ standard rates. The report records one wrongful deduction, 67.6% recall, and 12.
 unsure. Kept the published labels and the original predictions.
 **Rejected:** Starting over and discarding the completed predictions or the
 rate-limit incident from the audit trail.
+
+## 2026-12-02 #23 — PA #4 publication and evidence audit
+
+**Tools:** Codex, the Go test runner, disposable PostgreSQL, and the published
+Node evaluator.
+
+**Changed:** Extended the human-gate test to read the student's own submission
+after the TA enters 2.5 points and before Publish, then again after Publish. The
+test failed because the student response still omitted the published deduction.
+The API now reads the total from TA-reviewed verdicts after the lab is published,
+and the student view displays it. The updated PostgreSQL test passed three runs.
+
+**Rejected:** Using the perfect dev score as a measured held-out result or using
+the old three-run series as evidence of final-checker stability. Rescoring the
+saved predictions confirmed 37 of 37 violations, zero wrongful deductions, and
+zero unsure verdicts for one local run. The self-assessment labels the estimate
+and identifies the missing GitHub and deployment evidence.

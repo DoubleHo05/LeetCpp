@@ -23,6 +23,7 @@ type Submission = {
   status: string;
   result?: string;
   testResults?: string[];
+  deductionApplied?: number;
 };
 type ReviewItem = {
   verdictId: string;
@@ -223,6 +224,12 @@ export default function Home() {
                             <li key={i}>{result}</li>
                           ))}
                         </ol>
+                      )}
+                      {submission.deductionApplied !== undefined && (
+                        <p>
+                          Published deduction: {submission.deductionApplied}{" "}
+                          points
+                        </p>
                       )}
                       <button
                         disabled={busy}

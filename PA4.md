@@ -1,5 +1,46 @@
 # PA04
 
+## CI and marking
+
+The PR workflow generates fresh predictions with the real checker for the
+published dev set and team cases. Both jobs call the original evaluator and
+propagate its exit status. The model key is supplied through the repository's
+Actions secret. Fork pull requests lack the secret and fail the model step.
+A maintainer can review the changes and run them from a branch in this
+repository to get the real-model result. [Workflow](.github/workflows/ci.yml)
+
+The marking checker needs access to `generativelanguage.googleapis.com` and
+the dedicated `MODEL_API_KEY` supplied through the separate `marking.env`.
+[Marking command](README.md#pa-4-marking-command) ·
+[Tag CI](https://github.com/DoubleHo05/LeetCpp/actions/workflows/ci.yml?query=branch%3Apa4)
+
+The saved passing dev-only run used about **USD 0.02099** at the checker’s
+configured token rates. On December 2, GitHub reported `checks` as the required
+branch-protection check and listed no `MODEL_API_KEY` Actions secret. The
+required eval checks, combined cost of both CI datasets, blocked PR, and
+final tag run remain outstanding. The local red baseline was `8d4e8ab`, and the
+checker fix was `0bb5153`. [Passing run audit](eval/runs/pa4-0bb5153/model-calls.jsonl)
+
+The checker image built locally and wrote 102 valid JSONL predictions in a
+network-disabled model-off rehearsal. The original evaluator reproduced the
+saved real-model result below. The live marking credential and timing still
+need verification.
+
+## Local verification
+
+`make check` passed in a clean scratch checkout. The separate-process API and
+worker walkthrough passed with disposable PostgreSQL and the local Docker
+sandbox. It checked that the TA's deduction was absent before Publish, that
+the owner saw both a three-point and a zero-point published deduction on the
+respective submissions afterward, and that another student received 404.
+[Walkthrough](tests/pa3_flow.py)
+
+The five offline guardrail tests each detected an intentional regression in a
+disposable source copy. The tests caught accepting a duplicate constraint
+field, accepting nonmatching evidence, omitting the deadline, allowing a call
+past the lab cap, and setting a deduction on the judge's verdict. The source
+copy was discarded after verification. [Tests](backend/internal/modeljudge/)
+
 ## Where we stop it
 
 A student bears the cost of an incorrect deduction. The TA must then explain
@@ -24,6 +65,16 @@ queued verdict has been reviewed before it changes the publication state.
 The test calls Publish directly as a student (403), a TA from another class
 (404), and the class TA before and after completing review (409 then 200).
 [API test](backend/internal/api/human_gate_test.go)
+
+An owning student's submission response omits the deduction before Publish.
+After Publish, the response and student view show the total of the TA-reviewed
+deductions for that submission. The regression test sets a 2.5-point deduction,
+checks that an owning student cannot see it before Publish, and checks that the
+same student sees 2.5 points afterward. It initially failed on the original
+response and passed after the change. The updated PostgreSQL handler test
+passed three times on a disposable local PostgreSQL 18.6 instance.
+[In-memory test](backend/internal/api/human_gate_test.go) ·
+[PostgreSQL test](backend/internal/api/postgres_human_gate_test.go)
 
 ### PostgreSQL integration result
 

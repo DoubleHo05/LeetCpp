@@ -145,9 +145,14 @@ def exercise(base, worker, env):
     for verdict in verdicts:
         request(base, f"/verdicts/{verdict['verdictId']}/review", "ta-class-a", 200,
                 data={"deduction": 3 if verdict == violated else 0})
+    marked = f"/submissions/{submitted['s04']}"
+    assert "deductionApplied" not in request(base, marked, "student-1", 200)
     request(base, publish, "student-1", 403, data=b"")
     request(base, publish, "ta-class-b", 404, data=b"")
     request(base, publish, "ta-class-a", 200, data=b"")
+    assert request(base, marked, "student-1", 200)["deductionApplied"] == 3
+    assert request(base, f"/submissions/{submitted['s01']}", "student-1", 200)["deductionApplied"] == 0
+    request(base, marked, "student-2", 404)
     print("API/worker flow passed, including the sampled review queue and ten team solutions")
 
 

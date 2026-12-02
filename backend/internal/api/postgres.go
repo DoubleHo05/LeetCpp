@@ -310,6 +310,21 @@ func updateJob(tx *sql.Tx, job *Job, status string) (string, error) {
 	return submissionID, nil
 }
 
+func (s *PostgresStore) PublishedDeduction(submissionID string) (float64, bool, error) {
+	var amount float64
+	err := s.db.QueryRow(`
+		SELECT COALESCE((
+			SELECT SUM(v.deduction_applied) FROM verdicts v
+			WHERE v.submission_id = s.id AND v.reviewed_by_ta
+		), 0)
+		FROM submissions s JOIN labs l ON l.id = s.lab_id
+		WHERE s.id = $1 AND l.published`, submissionID).Scan(&amount)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	return amount, err == nil, err
+}
+
 func (s *PostgresStore) ReviewItems(labID string) ([]ReviewItem, error) {
 	return readReviewQueue(s.db, labID)
 }

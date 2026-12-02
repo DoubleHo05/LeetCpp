@@ -43,7 +43,7 @@ func TestPostgresHumanGate(t *testing.T) {
 	store := NewPostgresStore(db)
 	_, auth := setupTestEnvironment()
 	lab := &Lab{ID: newID(), ClassID: "class-a", OpensAt: time.Now(), ClosesAt: time.Now().Add(time.Hour)}
-	sub := &Submission{ID: newID(), LabID: lab.ID, StudentID: "student", Status: "queued", CreatedAt: time.Now()}
+	sub := &Submission{ID: newID(), LabID: lab.ID, StudentID: "u-stu1", Status: "queued", CreatedAt: time.Now()}
 	var constraints []*Constraint
 	var verdicts []*Verdict
 	for i, kind := range append(strings.Fields(strings.Repeat("pass ", 11)), "unsure", "violation") {
@@ -61,6 +61,7 @@ func TestPostgresHumanGate(t *testing.T) {
 	mux.Handle("POST /labs/{labId}/publish", NewPublishLabHandler(store, auth))
 	mux.Handle("GET /labs/{labId}/review-queue", NewReviewQueueHandler(store, auth))
 	mux.Handle("POST /verdicts/{verdictId}/review", NewReviewVerdictHandler(store, auth))
+	mux.Handle("GET /submissions/{submissionId}", NewGetSubmissionStatusHandler(store, auth))
 	call := func(method, path, token, body string, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -91,7 +92,11 @@ func TestPostgresHumanGate(t *testing.T) {
 	for _, item := range queue.Items {
 		counts[item.Verdict]++
 		call("POST", publish, ta, "", 409)
-		call("POST", "/verdicts/"+item.VerdictID+"/review", ta, `{"deduction":0}`, 200)
+		body := `{"deduction":0}`
+		if item.Verdict == "violation" {
+			body = `{"deduction":2.5}`
+		}
+		call("POST", "/verdicts/"+item.VerdictID+"/review", ta, body, 200)
 	}
 	if len(queue.Items) != 4 || counts["pass"] != 2 || counts["unsure"] != 1 || counts["violation"] != 1 {
 		t.Fatalf("queue composition: %v", counts)
@@ -101,7 +106,17 @@ func TestPostgresHumanGate(t *testing.T) {
 	if state, ok := store.Lab(lab.ID); !ok || state.Published {
 		t.Fatal("unauthorized Publish changed lab state")
 	}
+	status := "/submissions/" + sub.ID
+	before := call("GET", status, "token-student-1", "", 200)
+	if strings.Contains(before.Body.String(), `"deductionApplied"`) {
+		t.Fatalf("unpublished deduction exposed: %s", before.Body)
+	}
 	call("POST", publish, ta, "", 200)
+	after := call("GET", status, "token-student-1", "", 200)
+	var result struct{ DeductionApplied *float64 }
+	if err := json.Unmarshal(after.Body.Bytes(), &result); err != nil || result.DeductionApplied == nil || *result.DeductionApplied != 2.5 {
+		t.Fatalf("expected the TA's published deduction: %s", after.Body)
+	}
 	var unreviewed int
 	if err := db.QueryRowContext(context.Background(), "SELECT count(*) FROM verdicts WHERE NOT reviewed_by_ta").Scan(&unreviewed); err != nil {
 		t.Fatal(err)

@@ -14,7 +14,7 @@ func TestSampledQueueAndPublishAPI(t *testing.T) {
 	const lab = "seed-lab"
 	store, auth := setupTestEnvironment()
 	store.AddLab(&Lab{ID: lab, ClassID: "class-a"})
-	store.Create(&Submission{ID: "sub", LabID: lab, Status: "judged"}, "student", lab, "key", "fp")
+	store.Create(&Submission{ID: "sub", LabID: lab, StudentID: "u-stu1", Status: "judged"}, "u-stu1", lab, "key", "fp")
 	add := func(id, verdict string) {
 		t.Helper()
 		if err := store.SaveVerdict(&Verdict{ID: id, SubmissionID: "sub", ConstraintID: id, Verdict: verdict}); err != nil {
@@ -27,6 +27,7 @@ func TestSampledQueueAndPublishAPI(t *testing.T) {
 	mux.Handle("GET /labs/{labId}/review-queue", NewReviewQueueHandler(store, auth))
 	mux.Handle("POST /labs/{labId}/publish", NewPublishLabHandler(store, auth))
 	mux.Handle("POST /verdicts/{verdictId}/review", NewReviewVerdictHandler(store, auth))
+	mux.Handle("GET /submissions/{submissionId}", NewGetSubmissionStatusHandler(store, auth))
 	call := func(method, path, token, body string, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -68,7 +69,15 @@ func TestSampledQueueAndPublishAPI(t *testing.T) {
 			t.Fatalf("fixed seed queue %v, want %v", ids, want)
 		}
 		call("POST", publish, ta, "", 409)
-		call("POST", "/verdicts/"+id+"/review", ta, `{"deduction":0}`, 200)
+		body := `{"deduction":0}`
+		if id == "violation" {
+			body = `{"deduction":2.5}`
+		}
+		call("POST", "/verdicts/"+id+"/review", ta, body, 200)
+	}
+	before := call("GET", "/submissions/sub", "token-student-1", "", 200)
+	if strings.Contains(before.Body.String(), `"deductionApplied"`) {
+		t.Fatalf("unpublished deduction exposed: %s", before.Body)
 	}
 	call("POST", publish, "token-student-1", "", 403)
 	call("POST", publish, "token-ta-2", "", 404)
@@ -80,5 +89,10 @@ func TestSampledQueueAndPublishAPI(t *testing.T) {
 	state, _ = store.Lab(lab)
 	if !state.Published {
 		t.Fatal("reviewed lab still unpublished")
+	}
+	after := call("GET", "/submissions/sub", "token-student-1", "", 200)
+	var result struct{ DeductionApplied *float64 }
+	if err := json.Unmarshal(after.Body.Bytes(), &result); err != nil || result.DeductionApplied == nil || *result.DeductionApplied != 2.5 {
+		t.Fatalf("expected the TA's published deduction: %s", after.Body)
 	}
 }

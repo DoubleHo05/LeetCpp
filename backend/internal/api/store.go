@@ -106,6 +106,7 @@ type Store interface {
 	FindIdempotent(studentID, labID, key string) (fingerprint string, sub *Submission, ok bool)
 	CreateAndEnqueue(sub *Submission, key, fingerprint string) (bool, error)
 	GetSubmission(id string) (*Submission, bool)
+	PublishedDeduction(submissionID string) (amount float64, published bool, err error)
 	Constraints(labID string) ([]*Constraint, error)
 	DequeueJob() (*Job, error)
 	FinishJob(job *Job, result string, testResults []string, verdicts []*Verdict) error
@@ -443,6 +444,26 @@ func (s *InMemoryStore) VerdictsForSubmission(subID string) []*Verdict {
 		}
 	}
 	return res
+}
+
+func (s *InMemoryStore) PublishedDeduction(submissionID string) (float64, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sub := s.subs[submissionID]
+	if sub == nil {
+		return 0, false, nil
+	}
+	lab := s.labs[sub.LabID]
+	if lab == nil || !lab.Published {
+		return 0, false, nil
+	}
+	var amount float64
+	for _, verdict := range s.verdicts {
+		if verdict.SubmissionID == submissionID && verdict.ReviewedByTA {
+			amount += verdict.DeductionApplied
+		}
+	}
+	return amount, true, nil
 }
 
 // ReviewVerdict records TA review decision and deduction for a verdict.
