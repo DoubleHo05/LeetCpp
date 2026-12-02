@@ -341,3 +341,16 @@ an evaluator score. The GitHub API still reported the PR as mergeable.
 The new Gemini run stopped at its first semantic pair after four attempts
 with HTTP 503 and timeout errors. Retained the earlier complete runs as
 the reported measurements.
+
+## 2026-12-02 #25 — Rehearse the marking credential
+
+**Tools:** Codex, Gemini Developer API, GitHub Actions and the published evaluator.
+
+**Changed:** Resumed the interrupted dev-set run with the submission
+credential. Verified 47 provider responses and 102 predictions. The evaluator
+returned 37 of 37 violations caught, zero wrongful deductions and zero
+unsure. Spaced CI requests and extended its existing checkpoint retry to
+cover rate limits and deadlines.
+
+**Rejected:** Treating the previous failed CI jobs as evidence of a completed
+score or treating the dev-set rehearsal as a held-out result.

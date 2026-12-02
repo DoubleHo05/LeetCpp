@@ -166,7 +166,14 @@ hard-rule decisions. Re-scoring the saved predictions reproduced the result.
 The three-run variability measurements above apply to the earlier checker.
 [Predictions and provider audit](eval/runs/pa4-0bb5153/)
 
-On December 2, a fresh run on `e00aa94` stopped at its first semantic pair
-after four attempts. Gemini returned HTTP 503 twice and the request timed
-out twice. The checker kept the one hard-rule prediction in its checkpoint.
-No complete evaluation was produced for that revision.
+On December 2, a fresh run on `e00aa94` initially stopped at its first semantic
+pair after four attempts. The team resumed it from its checkpoint using the
+same `marking.env` prepared for submission. The completed run produced 102
+predictions and passed with **0 wrongful deductions, 100% recall and 0%
+unsure**. The audit verified 47 distinct successful Gemini request IDs and
+55 hard-rule decisions. Successful requests represented **USD 0.02070** at
+the checker's configured rates. [Marking credential rehearsal](eval/runs/pa4-e00aa94/run-1/)
+
+Commit `244d8d0` spaces CI model requests nine seconds apart and resumes from
+the checkpoint after rate limiting, HTTP 503, or a deadline error. It retains
+the evaluator's exit status and the separate jobs for both datasets.
