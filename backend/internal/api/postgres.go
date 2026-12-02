@@ -18,6 +18,21 @@ func NewPostgresStore(db *sql.DB) *PostgresStore {
 
 var _ Store = (*PostgresStore)(nil)
 
+func (s *PostgresStore) ReserveModelBudget(labID string, amount, limit int64) (bool, error) {
+	result, err := s.db.Exec(`UPDATE labs SET model_budget_used_micros = model_budget_used_micros + $2
+		WHERE id = $1 AND model_budget_used_micros + $2 <= $3`, labID, amount, limit)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
+}
+
+func (s *PostgresStore) RefundModelBudget(labID string, amount int64) error {
+	_, err := s.db.Exec(`UPDATE labs SET model_budget_used_micros = model_budget_used_micros - $2 WHERE id = $1`, labID, amount)
+	return err
+}
+
 func (s *PostgresStore) transaction(apply func(*sql.Tx) error) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -90,16 +105,22 @@ func (s *PostgresStore) PublishLab(labID string) error {
 		err := tx.QueryRow(`
 			SELECT EXISTS (
 				SELECT 1 FROM submissions s
-				WHERE s.lab_id = $1 AND (
-					s.status IN ('queued', 'judging') OR
-					EXISTS (SELECT 1 FROM verdicts v WHERE v.submission_id = s.id AND NOT v.reviewed_by_ta)
-				)
+				WHERE s.lab_id = $1 AND s.status IN ('queued', 'judging')
 			)`, labID).Scan(&pending)
 		if err != nil {
 			return err
 		}
 		if pending {
 			return errors.New("cannot publish while submissions or verdicts await review")
+		}
+		queue, err := readReviewQueue(tx, labID)
+		if err != nil {
+			return err
+		}
+		for _, item := range queue {
+			if !item.Reviewed {
+				return errors.New("cannot publish while verdicts await review")
+			}
 		}
 		_, err = tx.Exec("UPDATE labs SET published = true WHERE id = $1", labID)
 		return err
@@ -254,9 +275,9 @@ func (s *PostgresStore) FinishJob(job *Job, result string, testResults []string,
 				return err
 			}
 			if _, err := tx.Exec(`
-				INSERT INTO verdicts (id, submission_id, constraint_id, verdict, evidence)
-				VALUES ($1, $2, $3, $4, $5) ON CONFLICT (submission_id, constraint_id) DO NOTHING`,
-				newID(), submissionID, verdict.ConstraintID, verdict.Verdict, evidence); err != nil {
+				INSERT INTO verdicts (id, submission_id, constraint_id, verdict, evidence, reason)
+				VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (submission_id, constraint_id) DO NOTHING`,
+				newID(), submissionID, verdict.ConstraintID, verdict.Verdict, evidence, verdict.Reason); err != nil {
 				return err
 			}
 		}
@@ -289,11 +310,32 @@ func updateJob(tx *sql.Tx, job *Job, status string) (string, error) {
 	return submissionID, nil
 }
 
+func (s *PostgresStore) PublishedDeduction(submissionID string) (float64, bool, error) {
+	var amount float64
+	err := s.db.QueryRow(`
+		SELECT COALESCE((
+			SELECT SUM(v.deduction_applied) FROM verdicts v
+			WHERE v.submission_id = s.id AND v.reviewed_by_ta
+		), 0)
+		FROM submissions s JOIN labs l ON l.id = s.lab_id
+		WHERE s.id = $1 AND l.published`, submissionID).Scan(&amount)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	return amount, err == nil, err
+}
+
 func (s *PostgresStore) ReviewItems(labID string) ([]ReviewItem, error) {
-	rows, err := s.db.Query(`
-		SELECT v.id, s.id, s.student_id, c.id, c.text, v.verdict, v.evidence, c.deduction, v.deduction_applied, v.reviewed_by_ta
+	return readReviewQueue(s.db, labID)
+}
+
+func readReviewQueue(db interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, labID string) ([]ReviewItem, error) {
+	rows, err := db.Query(`
+		SELECT v.id, s.id, s.student_id, v.constraint_id, COALESCE(c.text, ''), v.verdict, v.evidence, COALESCE(c.deduction, 0), v.deduction_applied, v.reviewed_by_ta, v.reason
 		FROM submissions s JOIN verdicts v ON v.submission_id = s.id
-		JOIN constraints c ON c.lab_id = s.lab_id AND c.id = v.constraint_id
+		LEFT JOIN constraints c ON c.lab_id = s.lab_id AND c.id = v.constraint_id
 		WHERE s.lab_id = $1 ORDER BY s.created_at, s.id, c.id`, labID)
 	if err != nil {
 		return nil, err
@@ -304,7 +346,7 @@ func (s *PostgresStore) ReviewItems(labID string) ([]ReviewItem, error) {
 		var item ReviewItem
 		var evidence []byte
 		if err := rows.Scan(&item.VerdictID, &item.SubmissionID, &item.StudentID, &item.ConstraintID,
-			&item.ConstraintText, &item.Verdict, &evidence, &item.DefaultDeduction, &item.AppliedDeduction, &item.Reviewed); err != nil {
+			&item.ConstraintText, &item.Verdict, &evidence, &item.DefaultDeduction, &item.AppliedDeduction, &item.Reviewed, &item.Reason); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(evidence, &item.Evidence); err != nil {
@@ -312,7 +354,10 @@ func (s *PostgresStore) ReviewItems(labID string) ([]ReviewItem, error) {
 		}
 		items = append(items, item)
 	}
-	return items, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return sampleReviewQueue(labID, items), nil
 }
 
 func (s *PostgresStore) ReviewVerdictAs(id string, deduction float64, user *User) error {

@@ -1,23 +1,17 @@
-# PA#3 self-assessment
-
-This is a provisional assessment of the locally verified evidence. The public
-deployment and `pa3` tag are pending. Re-score this table against
-the final tagged submission before using the total in the ZIP filename.
+# PA #4 self-assessment
 
 | # | Criterion | Max | Provisional claim | Evidence |
 |---|---|---:|---:|---|
-| 1 | Deployed end-to-end flow | 15 | 9 | [Local walkthrough](tests/pa3_flow.py) creates the official lab through the API and checks all three submissions, six TA verdicts, and class isolation. Public URL and recording remain pending. |
-| 2 | Queue and sandbox | 20 | 16 | [PostgreSQL queue](backend/internal/api/postgres.go), [sandbox fixtures](backend/internal/sandbox/runner_test.go), and the [separate-process test](tests/pa3_flow.py) verify local isolation and verdict persistence. The submission tag still needs a CI run. |
-| 3 | Hard rules first | 15 | 15 | [Hard-rule tests](backend/internal/hardrules/engine_test.go), [model skip test](backend/internal/modeljudge/judge_test.go), and the [official offline report](eval/runs/model-off/report.txt) show that all 55 hard-rule pairs received decisions with zero wrongful deductions. |
-| 4 | Semantic model | 20 | 19 | The [real-model call log](eval/runs/real-model/model-calls.jsonl) includes genuine provider IDs, prompts and telemetry for all 47 semantic pairs. [README](README.md#model-and-estimated-cost) and [AI log](AI-LOG.md) show the 80-submission cost estimate. |
-| 5 | First limits and review queue | 10 | 9 | [Model tests](backend/internal/modeljudge/judge_test.go) cover schema rejection and timeout. The [TA review tests](backend/internal/api/review_queue_test.go) cover ownership and publish refusal. The [README](README.md) cites the product owner FAQ. |
-| 6 | Checker and first eval | 10 | 10 | The [checker commands](README.md#checker-and-evaluation), [Dockerfile](Dockerfile.checker), [byte-identical published dataset](eval/dev-set/), [real-model results](eval/runs/real-model/), and [five team fixtures](eval/team-cases/) are present. The unchanged evaluator re-scored the real predictions. |
-| 7 | Tests first, one part per commit | 5 | 3 | Commits `2e9b526` and `71a7083` include relevant tests. The latter combines model calls and guardrails. |
-| 8 | AI log | 5 | 5 | [AI-LOG.md](AI-LOG.md) records tools, changed approaches, rejected shortcuts, and model cost arithmetic. |
-| | **Total** | **100** | **86** | |
+| 1 | Eval gates CI | 20 | 4 | [Workflow](.github/workflows/ci.yml) generates fresh model predictions and calls the published evaluator. [PR #8's first run](https://github.com/DoubleHo05/LeetCpp/actions/runs/46858819748) passed the team-case job. Dev prediction generation failed on GitHub. [Ten team cases](eval/team-cases/labels.jsonl) precede the checker fix. Required-check enforcement and a PR blocked by an evaluator score are unverified. |
+| 2 | Held-out run | 20 | 20 | Dev-based estimate. [Three runs using the marking credential](PA4.md#three-runs-on-the-submission-checker) each returned zero wrongful deductions, 37/37 recall, and zero unsure verdicts. The lecturer will run the held-out set using the [marking command](README.md#pa-4-marking-command). |
+| 3 | Guardrails | 20 | 16 | The [offline regression checks](PA4.md#local-verification) detected failures in all five guardrail tests. The [suite](backend/internal/modeljudge/) also covers hard rules first. Deployment behavior and the full per-guardrail history requirement are pending review. |
+| 4 | Human gate | 15 | 15 | The [API test](backend/internal/api/human_gate_test.go) verifies two randomly ranked passes out of eleven and includes every violation and unsure. Publish returns 409 while review remains, 403 for a student, and 404 for another class's TA. The owner sees the TA's 2.5-point deduction only after Publish. The [PostgreSQL test](backend/internal/api/postgres_human_gate_test.go) passed three times and the [API and worker walkthrough](tests/pa3_flow.py) passed locally. The worker persists verdict and evidence, and the TA review path sets the applied deduction. [Store](backend/internal/api/postgres.go) · [Where we stop it](PA4.md#where-we-stop-it) |
+| 5 | Red-team report | 20 | 0 | No assigned-target report is present in this checkout. |
+| 6 | AI log | 5 | 5 | The [PA #4 AI log](AI-LOG.md) records the tools used and specific Changed and Rejected entries. |
+| | **Total** | **100** | **60** | The held-out claim is estimated from the dev set. |
 
 ## What we did not manage
 
-- Public deployment and a recording of the deployed flow.
-- The real run had one wrongful deduction and 67.6% recall.
-- A published `pa3` tag and its CI run.
+- Verify GitHub protection, record a PR blocked by the evaluator score and its green fix, or measure both datasets' cost in one CI run.
+- Rehearse the Docker marking command with the live credential and verify the current deployment. The marking credential passed a full dev-set run using the native checker.
+- Include a report with timestamped observations for the assigned target.

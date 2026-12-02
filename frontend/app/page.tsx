@@ -23,6 +23,7 @@ type Submission = {
   status: string;
   result?: string;
   testResults?: string[];
+  deductionApplied?: number;
 };
 type ReviewItem = {
   verdictId: string;
@@ -30,6 +31,7 @@ type ReviewItem = {
   constraintId: string;
   constraintText: string;
   verdict: string;
+  reason?: string;
   evidence: { line: number; text: string }[];
   defaultDeduction: number;
   appliedDeduction: number;
@@ -223,6 +225,12 @@ export default function Home() {
                           ))}
                         </ol>
                       )}
+                      {submission.deductionApplied !== undefined && (
+                        <p>
+                          Published deduction: {submission.deductionApplied}{" "}
+                          points
+                        </p>
+                      )}
                       <button
                         disabled={busy}
                         onClick={() =>
@@ -271,6 +279,11 @@ export default function Home() {
                     {item.constraintId} · {item.verdict}
                   </h3>
                   <p>{item.constraintText}</p>
+                  {item.reason === "lab_cost_cap" && (
+                    <p>
+                      The remaining lab budget could not cover a model call.
+                    </p>
+                  )}
                   <p>
                     Submission {item.submissionId} · Default deduction{" "}
                     {item.defaultDeduction}

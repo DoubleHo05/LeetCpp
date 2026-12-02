@@ -10,6 +10,7 @@ import (
 
 // ReviewItem is a single item in the TA review queue.
 type ReviewItem struct {
+	Reason           string         `json:"reason,omitempty"`
 	VerdictID        string         `json:"verdictId"`
 	SubmissionID     string         `json:"submissionId"`
 	StudentID        string         `json:"studentId"`
@@ -309,7 +310,18 @@ func (h *GetSubmissionStatusHandler) ServeHTTP(w http.ResponseWriter, r *http.Re
 		resp["result"] = sub.Result
 		resp["testResults"] = sub.TestResults
 	}
+	if user.Role == RoleStudent {
+		amount, published, err := h.store.PublishedDeduction(sub.ID)
+		if err != nil {
+			writeProblem(w, r, http.StatusServiceUnavailable, "submission-unavailable", "Submission Unavailable", "could not load published deduction")
+			return
+		}
+		if published {
+			resp["deductionApplied"] = amount
+		}
+	}
 
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
 }
