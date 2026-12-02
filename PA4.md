@@ -28,6 +28,9 @@ combined CI model cost remain unverified.
 [First PR run](https://github.com/DoubleHo05/LeetCpp/actions/runs/46858819748) ·
 [Retry PR run](https://github.com/DoubleHo05/LeetCpp/actions/runs/46861398719)
 
+The submission tag run at `32aa032` passed `checks` and failed both eval jobs.
+[Submission tag run](https://github.com/DoubleHo05/LeetCpp/actions/runs/46903770053)
+
 The checker image built locally and wrote 102 valid JSONL predictions in a
 network-disabled model-off rehearsal. The original evaluator reproduced the
 saved real-model result below. The live marking credential and timing still
