@@ -42,6 +42,7 @@ type EvidenceLine struct {
 
 // Verdict represents a judgment on a (submission, constraint) pair.
 type Verdict struct {
+	Reason           string         `json:"reason,omitempty"`
 	ID               string         `json:"id"`
 	SubmissionID     string         `json:"submissionId"`
 	ConstraintID     string         `json:"constraintId"`
@@ -97,12 +98,15 @@ type Submission struct {
 
 // Store is the persistence the system needs.
 type Store interface {
+	ReserveModelBudget(labID string, amount, limit int64) (bool, error)
+	RefundModelBudget(labID string, amount int64) error
 	Lab(id string) (*Lab, bool)
 	CreateLab(lab *Lab, constraints []*Constraint) error
 	PublishLab(labID string) error
 	FindIdempotent(studentID, labID, key string) (fingerprint string, sub *Submission, ok bool)
 	CreateAndEnqueue(sub *Submission, key, fingerprint string) (bool, error)
 	GetSubmission(id string) (*Submission, bool)
+	PublishedDeduction(submissionID string) (amount float64, published bool, err error)
 	Constraints(labID string) ([]*Constraint, error)
 	DequeueJob() (*Job, error)
 	FinishJob(job *Job, result string, testResults []string, verdicts []*Verdict) error
@@ -124,6 +128,7 @@ type idemRecord struct {
 
 // InMemoryStore is a Store safe for concurrent use.
 type InMemoryStore struct {
+	modelBudget map[string]int64
 	mu          sync.Mutex
 	labs        map[string]*Lab
 	subs        map[string]*Submission
@@ -138,6 +143,7 @@ type InMemoryStore struct {
 // NewInMemoryStore returns an empty store.
 func NewInMemoryStore() *InMemoryStore {
 	return &InMemoryStore{
+		modelBudget: make(map[string]int64),
 		labs:        map[string]*Lab{},
 		subs:        map[string]*Submission{},
 		idem:        map[string]idemRecord{},
@@ -147,6 +153,23 @@ func NewInMemoryStore() *InMemoryStore {
 		verdictByID: map[string]*Verdict{},
 		callLogs:    []*ModelCallLog{},
 	}
+}
+
+func (s *InMemoryStore) ReserveModelBudget(labID string, amount, limit int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.modelBudget[labID]+amount > limit {
+		return false, nil
+	}
+	s.modelBudget[labID] += amount
+	return true, nil
+}
+
+func (s *InMemoryStore) RefundModelBudget(labID string, amount int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.modelBudget[labID] -= amount
+	return nil
 }
 
 // AddLab inserts or replaces a lab.
@@ -188,7 +211,7 @@ func (s *InMemoryStore) ListLabsByClass(classID string) []*Lab {
 	return res
 }
 
-// PublishLab marks a lab as published only if all verdicts have been reviewed.
+// PublishLab requires judging to finish and the sampled queue to be reviewed.
 func (s *InMemoryStore) PublishLab(labID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -206,10 +229,10 @@ func (s *InMemoryStore) PublishLab(labID string) error {
 		if sub.Status == "queued" || sub.Status == "judging" {
 			return fmt.Errorf("cannot publish: submission %s is awaiting judging", sub.ID)
 		}
-		for _, v := range s.verdicts {
-			if v.SubmissionID == sub.ID && !v.ReviewedByTA {
-				return fmt.Errorf("cannot publish: unreviewed verdict %s for submission %s", v.ID, sub.ID)
-			}
+	}
+	for _, item := range s.reviewItemsLocked(labID) {
+		if !item.Reviewed {
+			return fmt.Errorf("cannot publish: unreviewed verdict %s", item.VerdictID)
 		}
 	}
 
@@ -423,6 +446,26 @@ func (s *InMemoryStore) VerdictsForSubmission(subID string) []*Verdict {
 	return res
 }
 
+func (s *InMemoryStore) PublishedDeduction(submissionID string) (float64, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sub := s.subs[submissionID]
+	if sub == nil {
+		return 0, false, nil
+	}
+	lab := s.labs[sub.LabID]
+	if lab == nil || !lab.Published {
+		return 0, false, nil
+	}
+	var amount float64
+	for _, verdict := range s.verdicts {
+		if verdict.SubmissionID == submissionID && verdict.ReviewedByTA {
+			amount += verdict.DeductionApplied
+		}
+	}
+	return amount, true, nil
+}
+
 // ReviewVerdict records TA review decision and deduction for a verdict.
 func (s *InMemoryStore) ReviewVerdict(verdictID string, deduction float64) error {
 	return s.ReviewVerdictAs(verdictID, deduction, nil)
@@ -456,6 +499,10 @@ func (s *InMemoryStore) ReviewVerdictAs(verdictID string, deduction float64, use
 func (s *InMemoryStore) ReviewItems(labID string) ([]ReviewItem, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.reviewItemsLocked(labID), nil
+}
+
+func (s *InMemoryStore) reviewItemsLocked(labID string) []ReviewItem {
 	constraints := make(map[string]*Constraint, len(s.constraints[labID]))
 	for _, constraint := range s.constraints[labID] {
 		constraints[constraint.ID] = constraint
@@ -467,6 +514,7 @@ func (s *InMemoryStore) ReviewItems(labID string) ([]ReviewItem, error) {
 			continue
 		}
 		item := ReviewItem{
+			Reason:    verdict.Reason,
 			VerdictID: verdict.ID, SubmissionID: sub.ID, StudentID: sub.StudentID,
 			ConstraintID: verdict.ConstraintID, Verdict: verdict.Verdict,
 			Evidence:         append([]EvidenceLine{}, verdict.Evidence...),
@@ -478,7 +526,7 @@ func (s *InMemoryStore) ReviewItems(labID string) ([]ReviewItem, error) {
 		}
 		items = append(items, item)
 	}
-	return items, nil
+	return sampleReviewQueue(labID, items)
 }
 
 // LogModelCall saves an audit entry for an LLM call.

@@ -6,9 +6,68 @@ on:
     branches: [main, 'codex/pa3-completion']
     # The `pa2` and `pa3` submission tags must also produce a run, so PA3.md can link
     # "the CI run for the tag". Without this line a tag push starts nothing.
-    tags: [pa2, pa3]
+    tags: [pa2, pa3, pa4]
 
 jobs:
+  eval:
+    name: eval (${{ matrix.dataset }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        dataset: [dev-set, team-cases]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build checker
+        working-directory: backend
+        run: go build -o "$RUNNER_TEMP/checker" ./cmd/checker
+      - name: Generate predictions
+        env:
+          MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
+          DATASET: ${{ matrix.dataset }}
+          CHECKER_RESUME: "1"
+          # PR and tag workflows can overlap on the same 15 RPM project.
+          CHECKER_MODEL_INTERVAL: "9s"
+        run: |
+          test -n "$MODEL_API_KEY" || { echo "A trusted run with MODEL_API_KEY is required"; exit 1; }
+          log="$RUNNER_TEMP/checker.log"
+          for attempt in 1 2 3; do
+            if "$RUNNER_TEMP/checker" "eval/$DATASET" \
+                "$RUNNER_TEMP/predictions.jsonl" "$RUNNER_TEMP/calls.jsonl" > "$log" 2>&1; then
+              cat "$log"
+              exit 0
+            fi
+
+            cat "$log"
+            if [ "$attempt" -eq 3 ] || ! grep -Eq 'model provider HTTP status (429|503)|model_error: .*context deadline exceeded' "$log"; then
+              exit 1
+            fi
+
+            delay=$((15 * attempt))
+            echo "Transient Gemini error. Resuming predictions in ${delay}s."
+            sleep "$delay"
+          done
+      - name: Score predictions
+        env:
+          DATASET: ${{ matrix.dataset }}
+        run: node eval/dev-set/eval.mjs --data "eval/$DATASET" --predictions "$RUNNER_TEMP/predictions.jsonl" --json "$RUNNER_TEMP/summary.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-${{ matrix.dataset }}
+          path: |
+            ${{ runner.temp }}/predictions.jsonl
+            ${{ runner.temp }}/summary.json
+            ${{ runner.temp }}/calls.jsonl
+
   checks:
     name: checks
     runs-on: ubuntu-latest
@@ -51,6 +110,8 @@ jobs:
       - name: Run the API and separate worker against PostgreSQL
         run: |
           docker compose up -d --wait postgres
+          (cd backend && PA4_TEST_DATABASE_URL="$PA3_TEST_DATABASE_URL" go test -count=1 -run '^TestPostgresHumanGate$' ./internal/api)
+          (cd backend && DATABASE_URL="$PA3_TEST_DATABASE_URL" go run ./cmd/migrate)
           python3 tests/pa3_flow.py
 
       - name: Score offline checker output from the published dev set

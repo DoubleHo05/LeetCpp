@@ -144,6 +144,7 @@ void foo() {}`
 }
 
 func TestSemanticJudge_Timeout_FallsBackToUnsure(t *testing.T) {
+	t.Setenv("MODEL_OFF", "0")
 	store := api.NewInMemoryStore()
 	labID := "lab-timeout"
 	store.AddLab(&api.Lab{ID: labID})
@@ -153,7 +154,7 @@ func TestSemanticJudge_Timeout_FallsBackToUnsure(t *testing.T) {
 		ResponseFunc: func(ctx context.Context, prompt string) (*ModelRawResponse, error) {
 			select {
 			case <-time.After(200 * time.Millisecond):
-				return &ModelRawResponse{RawText: `{"verdict":"pass"}`}, nil
+				return &ModelRawResponse{RawText: `{"constraint":"C1","verdict":"pass","evidence":[]}`}, nil
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}

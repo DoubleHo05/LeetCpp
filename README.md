@@ -184,6 +184,29 @@ checker run. Unit tests use fake responses.
 
 ### Checker and evaluation
 
+#### PA #4 marking command
+
+The checker contacts only `generativelanguage.googleapis.com` for model calls.
+Set `MARKING_ENV` to the absolute path of the separately submitted `marking.env`
+outside the repository. That file supplies the dedicated `MODEL_API_KEY`.
+With `DATASET_DIR` set to the absolute input directory and `OUTPUT_DIR` set to a
+fresh writable absolute directory accessible to Docker, run from the repository root:
+
+```bash
+docker build -f Dockerfile.checker -t leetkob-checker .
+mkdir -p "$OUTPUT_DIR"
+docker run --rm --env-file "$MARKING_ENV" \
+  --mount "type=bind,src=$DATASET_DIR,dst=/data,readonly" \
+  --mount "type=bind,src=$OUTPUT_DIR,dst=/out" \
+  leetkob-checker /data /out/predictions.jsonl /out/model-calls.jsonl
+```
+
+Give the evaluator `OUTPUT_DIR/predictions.jsonl`. The call audit is written
+beside it. Keep the marking credential outside Git and the submission archive.
+The live PA #4 evidence is collected in [PA4.md](PA4.md).
+
+#### Offline smoke test and PA #3 baseline
+
 From the repository root:
 
 ```bash
