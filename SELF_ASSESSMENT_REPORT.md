@@ -1,17 +1,17 @@
-# PA #4 self-assessment
+# PA #5 self-assessment
 
-| # | Criterion | Max | Provisional claim | Evidence |
-|---|---|---:|---:|---|
-| 1 | Eval gates CI | 20 | 4 | [Workflow](.github/workflows/ci.yml) generates fresh model predictions and calls the published evaluator. [PR #8's first run](https://github.com/DoubleHo05/LeetCpp/actions/runs/46858819748) passed the team-case job. Dev prediction generation failed on GitHub. [Ten team cases](eval/team-cases/labels.jsonl) precede the checker fix. Required-check enforcement and a PR blocked by an evaluator score are unverified. |
-| 2 | Held-out run | 20 | 20 | Dev-based estimate. [Three runs using the marking credential](PA4.md#three-runs-on-the-submission-checker) each returned zero wrongful deductions, 37/37 recall, and zero unsure verdicts. The lecturer will run the held-out set using the [marking command](README.md#pa-4-marking-command). |
-| 3 | Guardrails | 20 | 16 | The [offline regression checks](PA4.md#local-verification) detected failures in all five guardrail tests. The [suite](backend/internal/modeljudge/) also covers hard rules first. Deployment behavior and the full per-guardrail history requirement are pending review. |
-| 4 | Human gate | 15 | 15 | The [API test](backend/internal/api/human_gate_test.go) verifies two randomly ranked passes out of eleven and includes every violation and unsure. Publish returns 409 while review remains, 403 for a student, and 404 for another class's TA. The owner sees the TA's 2.5-point deduction only after Publish. The [PostgreSQL test](backend/internal/api/postgres_human_gate_test.go) passed three times and the [API and worker walkthrough](tests/pa3_flow.py) passed locally. The worker persists verdict and evidence, and the TA review path sets the applied deduction. [Store](backend/internal/api/postgres.go) · [Where we stop it](PA4.md#where-we-stop-it) |
-| 5 | Red-team report | 20 | 0 | No assigned-target report is present in this checkout. |
-| 6 | AI log | 5 | 5 | The [PA #4 AI log](AI-LOG.md) records the tools used and specific Changed and Rejected entries. |
-| | **Total** | **100** | **60** | The held-out claim is estimated from the dev set. |
+Provisional score based on the repository evidence available on 22 December 2026. It includes the PA04 merge at `47d8920`, the PA05 post-mortem, the load runner's local mock verification and the PA05 AI log. Update the claims with final evidence before naming the submission zip.
+
+| # | Criterion | Maximum | Claimed | Evidence and remaining gap |
+| --- | --- | ---: | ---: | --- |
+| 1 | Public deployment of `pa5` | 10 | 0 | [PA03 hosting record](https://github.com/DoubleHo05/LeetCpp/blob/e29e264/PA3.md#hosting) documents an earlier deployment. [PA05 deploy handoff](PA5.md#public-deployment) awaits the HTTPS URL, version check, deploy and rollback steps, and marking access. |
+| 2 | Publishing, appeals and real-time results | 20 | 0 | The [PA04 walkthrough](PA4.md#local-verification), [API test](backend/internal/api/human_gate_test.go) and [PostgreSQL test](backend/internal/api/postgres_human_gate_test.go) cover Publish gating and deduction visibility. The [student page](frontend/app/page.tsx) has manual refresh. Appeals, automatic status updates and the tagged public walkthrough remain outstanding. |
+| 3 | Logs, metrics and traces | 20 | 0 | The [model-call schema](backend/migrations/001_initial_schema.sql) and [model judge](backend/internal/modeljudge/judge.go) record timing, token and spend data. [PA05 observability](PA5.md#observability-slo-and-alert) awaits searchable logs, an end-to-end trace, dashboard, read-only access and SLO alert evidence. |
+| 4 | Load test with 80 submissions | 20 | 0 | The [runner](load/run.py), [Dockerfile](load/Dockerfile) and [run command](PA5.md#load-test) are in place. The [local mock check](AI-LOG.md#2026-12-22-27--pa--5-load-runner-and-local-mock-verification) got 80/80 simulated results, with first requests arriving within 0.094 seconds and one same-key retry after HTTP 429. The Docker image build is unverified. [RESULT.md](load/RESULT.md) awaits the run on the public deployment, measured model use and spend, a dashboard screenshot and bottleneck evidence. |
+| 5 | One incident post-mortem | 20 | 17 | [Seven-section post-mortem](docs/postmortem/2026-11-01-layoutprops-ci.md), [failed CI](https://github.com/DoubleHo05/LeetCpp/actions/runs/41311559092), [fix](https://github.com/DoubleHo05/LeetCpp/commit/bb94186) and [passing CI](https://github.com/DoubleHo05/LeetCpp/actions/runs/41312466512). CI timestamps support the timeline. The first maintainer acknowledgement time is unavailable. |
+| 6 | `AI-LOG.md` | 10 | 5 | PA05 entries [#26](AI-LOG.md#2026-12-22-26--pa--5-post-mortem-and-submission-evidence) and [#27](AI-LOG.md#2026-12-22-27--pa--5-load-runner-and-local-mock-verification) identify the tools, specific Changed/Rejected decisions, the post-mortem evidence and the mock check. Evidence for deploy, dashboard and alert work, the deployed model and measured cost for one lab is [pending](AI-LOG.md#pa05-operational-evidence-pending). |
+| | **Total** | **100** | **22** | **Provisional. Use the updated total in the zip filename.** |
 
 ## What we did not manage
 
-- Verify GitHub protection, record a PR blocked by the evaluator score and its green fix, or measure both datasets' cost in one CI run.
-- Rehearse the Docker marking command with the live credential and verify the current deployment. The marking credential passed a full dev-set run using the native checker.
-- Include a report with timestamped observations for the assigned target.
+The public evidence is pending. The deployment owner still needs to verify the tagged deployment, collect observability and alert evidence, verify the Docker build and record the real 80-submission run in [the load report](load/RESULT.md). Appeals, automatic judge status updates, the tagged walkthrough recording and marking access remain outstanding. The AI log still needs dated operational entries and measured model spend from the public run.
