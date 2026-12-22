@@ -47,6 +47,7 @@ func main() {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+	api.RegisterWorkspace(mux, store, auth)
 	mux.Handle("GET /labs/{labId}", api.NewGetLabHandler(store, auth))
 	mux.Handle("POST /labs", api.NewCreateLabHandler(store, auth))
 	mux.Handle("POST /labs/{labId}/submissions", api.NewSubmitHandler(store, auth, time.Now))

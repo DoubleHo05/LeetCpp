@@ -43,7 +43,7 @@ func TestPostgresHumanGate(t *testing.T) {
 	store := NewPostgresStore(db)
 	_, auth := setupTestEnvironment()
 	lab := &Lab{ID: newID(), ClassID: "class-a", OpensAt: time.Now(), ClosesAt: time.Now().Add(time.Hour)}
-	sub := &Submission{ID: newID(), LabID: lab.ID, StudentID: "u-stu1", Status: "queued", CreatedAt: time.Now()}
+	sub := &Submission{ID: newID(), LabID: lab.ID, StudentID: "u-stu1", Filename: "example.cpp", Code: "int main() { return 0; }", Status: "queued", CreatedAt: time.Now()}
 	var constraints []*Constraint
 	var verdicts []*Verdict
 	for i, kind := range append(strings.Fields(strings.Repeat("pass ", 11)), "unsure", "violation") {
@@ -58,6 +58,7 @@ func TestPostgresHumanGate(t *testing.T) {
 		t.Fatalf("enqueue: %v, %v", ok, err)
 	}
 	mux := http.NewServeMux()
+	RegisterWorkspace(mux, store, auth)
 	mux.Handle("POST /labs/{labId}/publish", NewPublishLabHandler(store, auth))
 	mux.Handle("GET /labs/{labId}/review-queue", NewReviewQueueHandler(store, auth))
 	mux.Handle("POST /verdicts/{verdictId}/review", NewReviewVerdictHandler(store, auth))
@@ -75,6 +76,36 @@ func TestPostgresHumanGate(t *testing.T) {
 	}
 	publish := "/labs/" + lab.ID + "/publish"
 	const ta = "token-ta-1"
+	visible := call("GET", "/workspace", ta, "", 200)
+	hidden := call("GET", "/workspace", "token-ta-2", "", 200)
+	historyOwner := call("GET", "/labs/"+lab.ID+"/my-submissions", "token-student-1", "", 200)
+	historyOther := call("GET", "/labs/"+lab.ID+"/my-submissions", "token-student-2", "", 200)
+	if !strings.Contains(visible.Body.String(), lab.ID) || strings.Contains(hidden.Body.String(), lab.ID) ||
+		!strings.Contains(historyOwner.Body.String(), sub.ID) || strings.TrimSpace(historyOther.Body.String()) != "[]" {
+		t.Fatal("workspace or submission list crossed an account boundary")
+	}
+	staffPath := "/labs/" + lab.ID + "/staff-submissions"
+	staffList := call("GET", staffPath, ta, "", 200)
+	if !strings.Contains(staffList.Body.String(), sub.ID) || strings.Contains(staffList.Body.String(), sub.Code) {
+		t.Fatalf("staff list should return metadata only: %s", staffList.Body)
+	}
+	staffSource := call("GET", staffPath+"/"+sub.ID, ta, "", 200)
+	var file struct {
+		Source    string `json:"source"`
+		StudentID string `json:"studentId"`
+	}
+	if err := json.Unmarshal(staffSource.Body.Bytes(), &file); err != nil || file.Source != sub.Code || file.StudentID != sub.StudentID {
+		t.Fatalf("staff source did not return the stored file and owner: %+v, %v", file, err)
+	}
+	call("GET", staffPath, "token-student-1", "", 403)
+	call("GET", staffPath+"/"+sub.ID, "token-student-2", "", 403)
+	call("GET", staffPath, "token-ta-2", "", 404)
+	call("GET", staffPath+"/"+sub.ID, "token-ta-2", "", 404)
+	otherLab := &Lab{ID: newID(), ClassID: lab.ClassID, OpensAt: lab.OpensAt, ClosesAt: lab.ClosesAt}
+	if err := store.CreateLab(otherLab, nil); err != nil {
+		t.Fatal(err)
+	}
+	call("GET", "/labs/"+otherLab.ID+"/staff-submissions/"+sub.ID, ta, "", 404)
 	call("POST", publish, ta, "", 409)
 	job, err := store.DequeueJob()
 	if err != nil || job == nil || job.SubmissionID != sub.ID {
@@ -89,12 +120,14 @@ func TestPostgresHumanGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	counts := map[string]int{}
+	var deductibleVerdict string
 	for _, item := range queue.Items {
 		counts[item.Verdict]++
 		call("POST", publish, ta, "", 409)
 		body := `{"deduction":0}`
 		if item.Verdict == "violation" {
-			body = `{"deduction":2.5}`
+			body = `{"deduction":2.5,"reason":"Confirmed the prohibited call."}`
+			deductibleVerdict = item.VerdictID
 		}
 		call("POST", "/verdicts/"+item.VerdictID+"/review", ta, body, 200)
 	}
@@ -111,6 +144,7 @@ func TestPostgresHumanGate(t *testing.T) {
 	if strings.Contains(before.Body.String(), `"deductionApplied"`) {
 		t.Fatalf("unpublished deduction exposed: %s", before.Body)
 	}
+	call("POST", "/verdicts/"+deductibleVerdict+"/appeal", "token-student-1", `{"explanation":"Too soon."}`, 409)
 	call("POST", publish, ta, "", 200)
 	after := call("GET", status, "token-student-1", "", 200)
 	var result struct{ DeductionApplied *float64 }
@@ -123,5 +157,29 @@ func TestPostgresHumanGate(t *testing.T) {
 	}
 	if state, ok := store.Lab(lab.ID); !ok || !state.Published || unreviewed != 9 {
 		t.Fatalf("published lab=%+v, unreviewed=%d", state, unreviewed)
+	}
+	appealPath := "/verdicts/" + deductibleVerdict + "/appeal"
+	appealsPath := "/labs/" + lab.ID + "/appeals"
+	decisionPath := "/appeals/" + deductibleVerdict + "/decision"
+	call("POST", appealPath, "token-student-2", `{"explanation":"This is not my submission."}`, 404)
+	call("GET", appealsPath, "token-ta-2", "", 404)
+	call("POST", appealPath, "token-student-1", `{"explanation":"The cited call sorts an unrelated buffer."}`, 201)
+	call("POST", appealPath, "token-student-1", `{"explanation":"Duplicate."}`, 409)
+	other := call("GET", appealsPath, "token-student-2", "", 200)
+	if strings.TrimSpace(other.Body.String()) != "[]" {
+		t.Fatalf("another student saw the appeal: %s", other.Body)
+	}
+	call("POST", decisionPath, "token-ta-2", `{"decision":"accepted","reason":"Wrong class."}`, 404)
+	call("POST", decisionPath, ta, `{"decision":"accepted","reason":"The cited call does not violate this rule."}`, 200)
+	call("POST", decisionPath, ta, `{"decision":"rejected","reason":"Repeated decision."}`, 409)
+	accepted := call("GET", status, "token-student-1", "", 200)
+	if !strings.Contains(accepted.Body.String(), `"deductionApplied":0`) {
+		t.Fatalf("accepted appeal did not remove the deduction: %s", accepted.Body)
+	}
+	var history []appealView
+	if err := json.Unmarshal(call("GET", appealsPath, "token-student-1", "", 200).Body.Bytes(), &history); err != nil ||
+		len(history) != 1 || history[0].Status != "accepted" || history[0].OriginalDeduction != 2.5 ||
+		history[0].DecidedBy == "" || history[0].DecidedAt == nil || history[0].DecisionReason == "" {
+		t.Fatalf("missing appeal audit history: %+v, %v", history, err)
 	}
 }

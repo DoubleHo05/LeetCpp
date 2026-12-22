@@ -10,6 +10,7 @@ import (
 
 // ReviewItem is a single item in the TA review queue.
 type ReviewItem struct {
+	ReviewReason     string         `json:"reviewReason,omitempty"`
 	Reason           string         `json:"reason,omitempty"`
 	VerdictID        string         `json:"verdictId"`
 	SubmissionID     string         `json:"submissionId"`
@@ -95,17 +96,23 @@ func (h *ReviewVerdictHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	verdictID := r.PathValue("verdictId")
 	var req struct {
 		Deduction *float64 `json:"deduction"`
+		Reason    string   `json:"reason"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
 		writeProblem(w, r, http.StatusBadRequest, "validation-failed", "Validation Failed", "invalid review payload")
 		return
 	}
 
+	req.Reason = strings.TrimSpace(req.Reason)
+	if len([]rune(req.Reason)) > 2000 {
+		writeProblem(w, r, http.StatusBadRequest, "validation-failed", "Validation Failed", "review reason must be at most 2000 characters")
+		return
+	}
 	if req.Deduction == nil || *req.Deduction < 0 || *req.Deduction > 10 {
 		writeProblem(w, r, http.StatusBadRequest, "validation-failed", "Validation Failed", "deduction must be between 0 and 10")
 		return
 	}
-	if err := h.store.ReviewVerdictAs(verdictID, *req.Deduction, user); err != nil {
+	if err := h.store.ReviewVerdictAs(verdictID, *req.Deduction, user, req.Reason); err != nil {
 		if errors.Is(err, errLabPublished) {
 			writeProblem(w, r, http.StatusConflict, "lab-already-published", "Lab Already Published", "published verdicts cannot be edited")
 			return
@@ -317,6 +324,20 @@ func (h *GetSubmissionStatusHandler) ServeHTTP(w http.ResponseWriter, r *http.Re
 			return
 		}
 		if published {
+			if store, ok := h.store.(interface {
+				publishedDetails(string, string) ([]deductionDetail, error)
+			}); ok {
+				details, err := store.publishedDetails(sub.ID, user.ID)
+				if err != nil {
+					workspaceFailure(w, r, err)
+					return
+				}
+				resp["deductions"] = details
+				amount = 0
+				for _, detail := range details {
+					amount += detail.Amount
+				}
+			}
 			resp["deductionApplied"] = amount
 		}
 	}

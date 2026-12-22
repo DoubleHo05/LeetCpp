@@ -15,6 +15,7 @@ func setupTestEnvironment() (*InMemoryStore, Authenticator) {
 		"token-ta-1":      {ID: "ta-alice", Role: RoleTA, ClassIDs: []string{"class-a"}},
 		"token-ta-2":      {ID: "ta-bob", Role: RoleTA, ClassIDs: []string{"class-b"}},
 		"token-student-1": {ID: "u-stu1", Role: RoleStudent, ClassIDs: []string{"class-a"}},
+		"token-student-2": {ID: "u-stu2", Role: RoleStudent, ClassIDs: []string{"class-a"}},
 	}}
 	return store, auth
 }

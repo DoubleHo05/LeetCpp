@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 )
 
 type PostgresStore struct {
@@ -122,7 +123,7 @@ func (s *PostgresStore) PublishLab(labID string) error {
 				return errors.New("cannot publish while verdicts await review")
 			}
 		}
-		_, err = tx.Exec("UPDATE labs SET published = true WHERE id = $1", labID)
+		_, err = tx.Exec("UPDATE labs SET published = true, published_at = CASE WHEN published THEN published_at ELSE NOW() END WHERE id = $1", labID)
 		return err
 	})
 }
@@ -333,7 +334,7 @@ func readReviewQueue(db interface {
 	Query(string, ...any) (*sql.Rows, error)
 }, labID string) ([]ReviewItem, error) {
 	rows, err := db.Query(`
-		SELECT v.id, s.id, s.student_id, v.constraint_id, COALESCE(c.text, ''), v.verdict, v.evidence, COALESCE(c.deduction, 0), v.deduction_applied, v.reviewed_by_ta, v.reason
+		SELECT v.id, s.id, s.student_id, v.constraint_id, COALESCE(c.text, ''), v.verdict, v.evidence, COALESCE(c.deduction, 0), v.deduction_applied, v.reviewed_by_ta, v.reason, v.review_reason
 		FROM submissions s JOIN verdicts v ON v.submission_id = s.id
 		LEFT JOIN constraints c ON c.lab_id = s.lab_id AND c.id = v.constraint_id
 		WHERE s.lab_id = $1 ORDER BY s.created_at, s.id, c.id`, labID)
@@ -346,7 +347,7 @@ func readReviewQueue(db interface {
 		var item ReviewItem
 		var evidence []byte
 		if err := rows.Scan(&item.VerdictID, &item.SubmissionID, &item.StudentID, &item.ConstraintID,
-			&item.ConstraintText, &item.Verdict, &evidence, &item.DefaultDeduction, &item.AppliedDeduction, &item.Reviewed, &item.Reason); err != nil {
+			&item.ConstraintText, &item.Verdict, &evidence, &item.DefaultDeduction, &item.AppliedDeduction, &item.Reviewed, &item.Reason, &item.ReviewReason); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(evidence, &item.Evidence); err != nil {
@@ -360,7 +361,7 @@ func readReviewQueue(db interface {
 	return sampleReviewQueue(labID, items), nil
 }
 
-func (s *PostgresStore) ReviewVerdictAs(id string, deduction float64, user *User) error {
+func (s *PostgresStore) ReviewVerdictAs(id string, deduction float64, user *User, reason ...string) error {
 	return s.transaction(func(tx *sql.Tx) error {
 		var classID string
 		var published bool
@@ -377,7 +378,7 @@ func (s *PostgresStore) ReviewVerdictAs(id string, deduction float64, user *User
 		if published {
 			return errLabPublished
 		}
-		_, err = tx.Exec("UPDATE verdicts SET reviewed_by_ta = true, deduction_applied = $2 WHERE id = $1", id, deduction)
+		_, err = tx.Exec("UPDATE verdicts SET reviewed_by_ta = true, deduction_applied = $2, review_reason = $3 WHERE id = $1", id, deduction, strings.Join(reason, " "))
 		return err
 	})
 }

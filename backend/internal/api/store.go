@@ -112,7 +112,7 @@ type Store interface {
 	FinishJob(job *Job, result string, testResults []string, verdicts []*Verdict) error
 	RetryJob(job *Job) error
 	ReviewItems(labID string) ([]ReviewItem, error)
-	ReviewVerdictAs(verdictID string, deduction float64, user *User) error
+	ReviewVerdictAs(verdictID string, deduction float64, user *User, reason ...string) error
 	LogModelCall(log *ModelCallLog) error
 }
 
@@ -471,7 +471,7 @@ func (s *InMemoryStore) ReviewVerdict(verdictID string, deduction float64) error
 	return s.ReviewVerdictAs(verdictID, deduction, nil)
 }
 
-func (s *InMemoryStore) ReviewVerdictAs(verdictID string, deduction float64, user *User) error {
+func (s *InMemoryStore) ReviewVerdictAs(verdictID string, deduction float64, user *User, reason ...string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, ok := s.verdictByID[verdictID]
