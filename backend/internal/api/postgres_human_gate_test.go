@@ -67,6 +67,7 @@ func TestPostgresHumanGate(t *testing.T) {
 		t.Fatalf("enqueue: %v, %v", ok, err)
 	}
 	mux := http.NewServeMux()
+	RegisterWorkspace(mux, store, auth)
 	mux.Handle("POST /labs/{labId}/publish", NewPublishLabHandler(store, auth))
 	mux.Handle("GET /labs/{labId}/review-queue", NewReviewQueueHandler(store, auth))
 	mux.Handle("POST /verdicts/{verdictId}/review", NewReviewVerdictHandler(store, auth))
@@ -86,6 +87,36 @@ func TestPostgresHumanGate(t *testing.T) {
 	}
 	publish := "/labs/" + lab.ID + "/publish"
 	const ta = "token-ta-1"
+	visible := call("GET", "/workspace", ta, "", 200)
+	hidden := call("GET", "/workspace", "token-ta-2", "", 200)
+	historyOwner := call("GET", "/labs/"+lab.ID+"/my-submissions", "token-student-1", "", 200)
+	historyOther := call("GET", "/labs/"+lab.ID+"/my-submissions", "token-student-2", "", 200)
+	if !strings.Contains(visible.Body.String(), lab.ID) || strings.Contains(hidden.Body.String(), lab.ID) ||
+		!strings.Contains(historyOwner.Body.String(), sub.ID) || strings.TrimSpace(historyOther.Body.String()) != "[]" {
+		t.Fatal("workspace or submission list crossed an account boundary")
+	}
+	staffPath := "/labs/" + lab.ID + "/staff-submissions"
+	staffList := call("GET", staffPath, ta, "", 200)
+	if !strings.Contains(staffList.Body.String(), sub.ID) || strings.Contains(staffList.Body.String(), sub.Code) {
+		t.Fatalf("staff list should return metadata only: %s", staffList.Body)
+	}
+	staffSource := call("GET", staffPath+"/"+sub.ID, ta, "", 200)
+	var file struct {
+		Source    string `json:"source"`
+		StudentID string `json:"studentId"`
+	}
+	if err := json.Unmarshal(staffSource.Body.Bytes(), &file); err != nil || file.Source != sub.Code || file.StudentID != sub.StudentID {
+		t.Fatalf("staff source did not return the stored file and owner: %+v, %v", file, err)
+	}
+	call("GET", staffPath, "token-student-1", "", 403)
+	call("GET", staffPath+"/"+sub.ID, "token-student-2", "", 403)
+	call("GET", staffPath, "token-ta-2", "", 404)
+	call("GET", staffPath+"/"+sub.ID, "token-ta-2", "", 404)
+	otherLab := &Lab{ID: newID(), ClassID: lab.ClassID, OpensAt: lab.OpensAt, ClosesAt: lab.ClosesAt}
+	if err := store.CreateLab(otherLab, nil); err != nil {
+		t.Fatal(err)
+	}
+	call("GET", "/labs/"+otherLab.ID+"/staff-submissions/"+sub.ID, ta, "", 404)
 	deadlineRefusal := call("POST", publish, ta, "", 409)
 	if !strings.Contains(deadlineRefusal.Body.String(), "submission-window-open") {
 		t.Fatalf("early Publish returned wrong problem: %s", deadlineRefusal.Body.String())
