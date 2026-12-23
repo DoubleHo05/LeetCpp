@@ -39,7 +39,13 @@ jobs:
         run: |
           test -n "$MODEL_API_KEY" || { echo "A trusted run with MODEL_API_KEY is required"; exit 1; }
           log="$RUNNER_TEMP/checker.log"
-          for attempt in 1 2 3; do
+          retry_delays=(15 30)
+          if [ "$DATASET" = dev-set ]; then
+            retry_delays=(30 60 120 240)
+          fi
+          max_attempts=$((${#retry_delays[@]} + 1))
+          for ((attempt = 1; attempt <= max_attempts; attempt++)); do
+            # Reuse both checkpoint paths so the checker resumes completed pairs.
             if "$RUNNER_TEMP/checker" "eval/$DATASET" \
                 "$RUNNER_TEMP/predictions.jsonl" "$RUNNER_TEMP/calls.jsonl" > "$log" 2>&1; then
               cat "$log"
@@ -47,12 +53,12 @@ jobs:
             fi
 
             cat "$log"
-            if [ "$attempt" -eq 3 ] || ! grep -Eq 'model provider HTTP status (429|503)|model_error: .*context deadline exceeded' "$log"; then
+            if [ "$attempt" -eq "$max_attempts" ] || ! grep -Eq 'model provider HTTP status (429|503)|model_error: .*context deadline exceeded' "$log"; then
               exit 1
             fi
 
-            delay=$((15 * attempt))
-            echo "Transient Gemini error. Resuming predictions in ${delay}s."
+            delay=${retry_delays[attempt - 1]}
+            echo "Transient Gemini error on attempt $attempt/$max_attempts. Resuming predictions in ${delay}s."
             sleep "$delay"
           done
       - name: Score predictions

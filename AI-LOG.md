@@ -354,3 +354,75 @@ cover rate limits and deadlines.
 
 **Rejected:** Treating the previous failed CI jobs as evidence of a completed
 score or treating the dev-set rehearsal as a held-out result.
+
+## 2026-12-22 #26 — PA #5 post-mortem and submission evidence
+
+**Tools:** Codex, Git, and the public GitHub Actions and pull request metadata.
+
+**Changed:** Drafted the seven-section LayoutProps post-mortem using the
+original failure note and the recorded CI steps. The failed quality-check
+step finished at 20:31:00 ICT, the fix commit `bb94186` was recorded at
+20:41:10 ICT, and the next quality-check step passed at 20:42:01 ICT.
+Added the incident to the PA05 handoff and used it as the supported claim in
+the provisional self-assessment. [Post-mortem](docs/postmortem/2026-11-01-layoutprops-ci.md) ·
+[Failed CI job](https://github.com/DoubleHo05/LeetCpp/actions/runs/41311559092/job/124862846351) ·
+[Passing CI job](https://github.com/DoubleHo05/LeetCpp/actions/runs/41312466512/job/124865530657) ·
+[Self-assessment](SELF_ASSESSMENT_REPORT.md)
+
+**Rejected:** Using the CI failure timestamp as the time a maintainer saw the
+failure. The CI metadata shows when the step failed. The post-mortem records
+the maintainer acknowledgement time as unknown.
+
+## 2026-12-22 #27 — PA #5 load runner and local mock verification
+
+**Tools:** Codex, Python 3.12, a loopback HTTP mock, and the Docker CLI.
+
+**Changed:** Added a Docker-packaged runner that releases 80 student POSTs
+together, reuses the same idempotency key on retry, and polls the submission
+endpoint for final results. Documented the container command and prepared a
+report template for the real run. [Runner](load/run.py) ·
+[Dockerfile](load/Dockerfile) · [Run instructions](PA5.md#load-test) ·
+[Run report template](load/RESULT.md)
+
+**Check:** The final local mock run received all 80 first requests in a
+0.094-second window and returned final results for all 80 simulated students.
+One injected HTTP 429 produced a same-key retry, with 81 total POST attempts.
+A separate local check rejected a duplicate-token list before issuing any
+HTTP requests. Python compilation passed. The Docker image build could not
+connect to the Docker Desktop Linux engine, so the image build is still
+unverified.
+
+**Rejected:** Using mock timings, simulated results or an attempted image build
+as evidence of public deployment capacity. The student's status response has
+no model-usage or cost fields, so the runner emits nulls for those metrics
+and reports submission IDs for matching to server telemetry.
+
+### PA05 operational evidence pending
+
+The deployment owner will add dated Changed / Rejected entries after the
+public run, with links to the evidence below.
+
+| Item | Evidence to add |
+| --- | --- |
+| Deployment | Public HTTPS URL, version output matching the tag, and deploy/rollback steps. |
+| Dashboard and alert | Read-only dashboard and trace links, configured SLO and alert rule, and a real firing timestamp matched to logs or a notification. |
+| Model and spend | Model used on the public deployment, measured spend in USD for one lab, cap and telemetry source. |
+| Public load test | Actual run output, dashboard screenshot and bottleneck evidence in [the run report](load/RESULT.md). |
+
+## 2026-12-23 #28 — PA #5 published deduction documentation
+
+**Tools:** Codex, the PA #5 rubric PDF, and read-only inspection of the API, student page and existing tests.
+
+**Changed:** Documented the current post-Publish total (`deductionApplied`) and the missing per-constraint amount, evidence and reason in [PA5.md](PA5.md#published-deduction-detail-current-state-and-handoff). The product-owner FAQ also exposed a mismatch to resolve: the TA review endpoint accepts an arbitrary deduction, while FAQ-11 ties the deduction to the constraint and requires a reasoned correction for an exception. Updated the feature handoff and self-assessment without changing the provisional score. The supplied load environment file contains empty configuration fields, so no public load result was recorded.
+
+**Rejected:** Claiming that the total shown after a manual Refresh satisfies the rubric's published deduction detail or real-time result requirement. No application code or tests were changed or run in this documentation-only pass.
+
+## 2026-12-23 #29 — PA #5 deduction details and appeal implementation
+
+**Tools:** Codex, the PA #5 rubric, the product-owner FAQ and local source inspection.
+
+**Changed:** Added published deduction items and a score to the student's submission response, polling on the student page, a TA-facing reason input, student appeal submission, TA decisions, and a PostgreSQL migration with a decision audit table. Added in-memory and PostgreSQL API regression checks for appeal and publication behavior. The review queue and published mark now select the student's latest submission, per FAQ-02. Added a `GET /version` endpoint for the deployment owner to compare the running commit with `pa5`. The API can register 80 distinct load-test students from an environment-supplied token list, aligned with the load runner's input. Documented a deployment runbook based on the PA03 hosts while marking its URLs as historical; the PA05 public deployment has not happened.
+
+**Check:** `GOCACHE=/tmp/leetcpp-pa5-go-build go build ./...` passed from `backend/`. A frontend `pnpm typecheck` attempt triggered package downloads because its local Next.js and TypeScript binaries were absent; network resolution failed, so the attempt was stopped and its generated `.pnpm-store` removed. The project owner restored dependencies and ran `make check`: backend vet/build/tests and frontend lint/format/typecheck/tests passed. The owner then started the configured PostgreSQL container and ran `TestPostgresHumanGate` with `PA4_TEST_DATABASE_URL`; it passed on a disposable schema. The assistant did not run tests, as requested.
+
+**Rejected:** Treating local green checks as proof that the public deployment satisfies criterion 2. The branch still needs public walkthrough evidence. The review endpoint's freely entered deduction amount still conflicts with FAQ-11 and requires follow-up.

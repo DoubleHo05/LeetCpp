@@ -84,6 +84,7 @@ func (j *SemanticJudge) JudgeSubmission(ctx context.Context, sub *api.Submission
 				CreatedAt:    time.Now().UTC(),
 			}
 			verdicts = append(verdicts, v)
+			log.Printf("submission_id=%s constraint_id=%s stage=hard_rule.completed verdict=%s", sub.ID, c.ID, v.Verdict)
 
 			// Record audit log entry showing model was skipped
 			_ = j.store.LogModelCall(&api.ModelCallLog{
@@ -114,6 +115,7 @@ func (j *SemanticJudge) JudgeSubmission(ctx context.Context, sub *api.Submission
 				CreatedAt:    time.Now().UTC(),
 			}
 			verdicts = append(verdicts, v)
+			log.Printf("submission_id=%s constraint_id=%s stage=model.skipped reason=model_off verdict=unsure", sub.ID, c.ID)
 
 			_ = j.store.LogModelCall(&api.ModelCallLog{
 				ID:                fmt.Sprintf("log-%s-%s", sub.ID, c.ID),
@@ -141,6 +143,7 @@ func (j *SemanticJudge) JudgeSubmission(ctx context.Context, sub *api.Submission
 				Evidence:     nil,
 				CreatedAt:    time.Now().UTC(),
 			})
+			log.Printf("submission_id=%s constraint_id=%s stage=model.skipped reason=no_client verdict=unsure", sub.ID, c.ID)
 			continue
 		}
 
@@ -176,6 +179,7 @@ Rules:
 			v := &api.Verdict{ID: fmt.Sprintf("v-%s-%s", sub.ID, c.ID), SubmissionID: sub.ID,
 				ConstraintID: c.ID, Verdict: "unsure", Reason: "lab_cost_cap", CreatedAt: time.Now().UTC()}
 			verdicts = append(verdicts, v)
+			log.Printf("submission_id=%s constraint_id=%s stage=model.skipped reason=lab_cost_cap verdict=unsure", sub.ID, c.ID)
 			if err := j.store.LogModelCall(&api.ModelCallLog{SubmissionID: sub.ID, ConstraintID: c.ID,
 				SkippedReason: v.Reason, ProviderRequestID: "none", ModelName: "none", CreatedAt: v.CreatedAt}); err != nil {
 				return nil, err
@@ -195,7 +199,7 @@ Rules:
 
 		if err != nil {
 			// On timeout or API error, fallback to unsure
-			log.Printf("LLM call failed (timeout or network): %v -> fallback to unsure", err)
+			log.Printf("submission_id=%s constraint_id=%s stage=model.failed verdict=unsure duration_ms=%d error=%v", sub.ID, c.ID, time.Since(startedAt).Milliseconds(), err)
 			verdicts = append(verdicts, &api.Verdict{
 				ID:           fmt.Sprintf("v-%s-%s", sub.ID, c.ID),
 				SubmissionID: sub.ID,
@@ -242,6 +246,7 @@ Rules:
 			CreatedAt:    time.Now().UTC(),
 		}
 		verdicts = append(verdicts, v)
+		log.Printf("submission_id=%s constraint_id=%s stage=model.completed verdict=%s provider_request_id=%s model=%s duration_ms=%d cost_usd=%.6f", sub.ID, c.ID, verdictStr, resp.ProviderRequestID, resp.ModelName, resp.DurationMs, resp.CostUSD)
 
 		// Audit log real call metrics
 		_ = j.store.LogModelCall(&api.ModelCallLog{

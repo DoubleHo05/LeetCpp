@@ -131,9 +131,10 @@ func TestPublishRefusalWithUnreviewedVerdicts(t *testing.T) {
 	store.AddLab(&Lab{
 		ID:       labID,
 		ClassID:  "class-a",
-		OpensAt:  time.Now().Add(-1 * time.Hour),
-		ClosesAt: time.Now().Add(1 * time.Hour),
+		OpensAt:  time.Now().Add(-3 * time.Hour),
+		ClosesAt: time.Now().Add(-1 * time.Hour),
 	})
+	store.AddConstraint(&Constraint{ID: "C1", LabID: labID, Text: "No sort", Deduction: 3})
 
 	store.Create(&Submission{
 		ID:        subID,
@@ -141,7 +142,7 @@ func TestPublishRefusalWithUnreviewedVerdicts(t *testing.T) {
 		StudentID: "u-alice",
 		Filename:  "sort.cpp",
 		Status:    "judged",
-		CreatedAt: time.Now().UTC(),
+		CreatedAt: time.Now().Add(-2 * time.Hour).UTC(),
 	}, "u-alice", labID, "key-1", "fp-1")
 
 	// Store an unreviewed violation verdict
@@ -164,7 +165,7 @@ func TestPublishRefusalWithUnreviewedVerdicts(t *testing.T) {
 	}
 
 	// TA reviews the verdict and applies deduction
-	if err := store.ReviewVerdict(verdict.ID, 3.0); err != nil {
+	if err := store.ReviewVerdict(verdict.ID, "violation"); err != nil {
 		t.Fatalf("ReviewVerdict failed: %v", err)
 	}
 
