@@ -354,3 +354,57 @@ cover rate limits and deadlines.
 
 **Rejected:** Treating the previous failed CI jobs as evidence of a completed
 score or treating the dev-set rehearsal as a held-out result.
+
+## 2026-12-22 #26 — PA #5 post-mortem and submission evidence
+
+**Tools:** Codex, Git, and the public GitHub Actions and pull request metadata.
+
+**Changed:** Drafted the seven-section LayoutProps post-mortem using the
+original failure note and the recorded CI steps. The failed quality-check
+step finished at 20:31:00 ICT, the fix commit `bb94186` was recorded at
+20:41:10 ICT, and the next quality-check step passed at 20:42:01 ICT.
+Added the incident to the PA05 handoff and used it as the supported claim in
+the provisional self-assessment. [Post-mortem](docs/postmortem/2026-11-01-layoutprops-ci.md) ·
+[Failed CI job](https://github.com/DoubleHo05/LeetCpp/actions/runs/41311559092/job/124862846351) ·
+[Passing CI job](https://github.com/DoubleHo05/LeetCpp/actions/runs/41312466512/job/124865530657) ·
+[Self-assessment](SELF_ASSESSMENT_REPORT.md)
+
+**Rejected:** Using the CI failure timestamp as the time a maintainer saw the
+failure. The CI metadata shows when the step failed. The post-mortem records
+the maintainer acknowledgement time as unknown.
+
+## 2026-12-22 #27 — PA #5 load runner and local mock verification
+
+**Tools:** Codex, Python 3.12, a loopback HTTP mock, and the Docker CLI.
+
+**Changed:** Added a Docker-packaged runner that releases 80 student POSTs
+together, reuses the same idempotency key on retry, and polls the submission
+endpoint for final results. Documented the container command and prepared a
+report template for the real run. [Runner](load/run.py) ·
+[Dockerfile](load/Dockerfile) · [Run instructions](PA5.md#load-test) ·
+[Run report template](load/RESULT.md)
+
+**Check:** The final local mock run received all 80 first requests in a
+0.094-second window and returned final results for all 80 simulated students.
+One injected HTTP 429 produced a same-key retry, with 81 total POST attempts.
+A separate local check rejected a duplicate-token list before issuing any
+HTTP requests. Python compilation passed. The Docker image build could not
+connect to the Docker Desktop Linux engine, so the image build is still
+unverified.
+
+**Rejected:** Using mock timings, simulated results or an attempted image build
+as evidence of public deployment capacity. The student's status response has
+no model-usage or cost fields, so the runner emits nulls for those metrics
+and reports submission IDs for matching to server telemetry.
+
+### PA05 operational evidence pending
+
+The deployment owner will add dated Changed / Rejected entries after the
+public run, with links to the evidence below.
+
+| Item | Evidence to add |
+| --- | --- |
+| Deployment | Public HTTPS URL, version output matching the tag, and deploy/rollback steps. |
+| Dashboard and alert | Read-only dashboard and trace links, configured SLO and alert rule, and a real firing timestamp matched to logs or a notification. |
+| Model and spend | Model used on the public deployment, measured spend in USD for one lab, cap and telemetry source. |
+| Public load test | Actual run output, dashboard screenshot and bottleneck evidence in [the run report](load/RESULT.md). |

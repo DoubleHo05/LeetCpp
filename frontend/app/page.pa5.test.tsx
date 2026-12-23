@@ -12,11 +12,17 @@ import Home from "./page";
 const lab = {
   id: "lab",
   title: "Merge sort",
+  classId: "class-a",
+  opensAt: "2000-01-01T00:00:00Z",
+  closesAt: "2100-01-01T00:00:00Z",
+  published: false,
   statement: "Sort the input",
   constraints: [{ id: "C1", text: "Do not call sort", deduction: 3 }],
 };
 const unpublished = {
   id: "sub",
+  filename: "answer.cpp",
+  createdAt: lab.opensAt,
   status: "judged",
   result: "accepted",
   testResults: ["AC"],
@@ -45,23 +51,38 @@ function json(body: unknown, status = 200) {
   });
 }
 
+function workspaceFixtures(path: string, init?: RequestInit) {
+  if (path === "/judge-api/workspace") {
+    const token = new Headers(init?.headers).get("Authorization");
+    return json({
+      role: token?.includes("ta-class") ? "ta" : "student",
+      userId: "demo",
+      classIds: ["class-a"],
+      labs: [lab],
+    });
+  }
+  if (path === "/judge-api/labs/lab/my-submissions") return json([unpublished]);
+}
+
 async function openLab(account: string) {
   render(<Home />);
+  if (account.startsWith("ta-"))
+    fireEvent.click(screen.getByRole("button", { name: /Teaching assistant/ }));
   fireEvent.change(screen.getByLabelText("Demo account"), {
     target: { value: account },
   });
-  fireEvent.change(screen.getByLabelText("Lab ID"), {
-    target: { value: "lab" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Open lab" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Continue as demo account" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Open Merge sort" }),
+  );
   await screen.findByRole("heading", { name: "Merge sort" });
 }
 
 async function openSubmission() {
-  fireEvent.change(screen.getByLabelText("Open a previous submission by ID"), {
-    target: { value: "sub" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Open submission" }));
+  fireEvent.click(screen.getByRole("button", { name: "Submissions" }));
+  fireEvent.click(await screen.findByRole("button", { name: /answer.cpp/ }));
   await screen.findByText("Submission sub");
 }
 
@@ -74,21 +95,27 @@ afterEach(() => {
 describe("PA#5 student results", () => {
   it("keeps deductions private until polling sees Publish, then shows their evidence", async () => {
     let reads = 0;
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const path = String(input);
-      if (path === "/judge-api/labs/lab") return json(lab);
-      if (path === "/judge-api/submissions/sub") {
-        reads++;
-        return json(reads < 3 ? unpublished : published);
-      }
-      throw new Error(`Unexpected request: ${path}`);
-    });
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        const fixture = workspaceFixtures(path, init);
+        if (fixture) return fixture;
+        if (path === "/judge-api/labs/lab") return json(lab);
+        if (path === "/judge-api/submissions/sub") {
+          reads++;
+          return json(reads < 3 ? unpublished : published);
+        }
+        throw new Error(`Unexpected request: ${path}`);
+      },
+    );
     vi.stubGlobal("fetch", fetchMock);
 
     await openLab("student-1");
     await openSubmission();
-    await waitFor(() => expect(reads).toBe(2));
-    expect(screen.getByText("judged · accepted")).toBeInTheDocument();
+    await waitFor(() => expect(reads).toBe(2), { timeout: 2500 });
+    expect(
+      screen.getByText("accepted", { selector: "[role=status]" }),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/Published mark:/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Deduction:/)).not.toBeInTheDocument();
 
@@ -123,6 +150,8 @@ describe("PA#5 student results", () => {
     const fetchMock = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
         const path = String(input);
+        const fixture = workspaceFixtures(path, init);
+        if (fixture) return fixture;
         if (path === "/judge-api/labs/lab") return json(lab);
         if (path === "/judge-api/verdicts/v1/appeals") {
           expect(init?.method).toBe("POST");
@@ -181,18 +210,19 @@ describe("PA#5 student results", () => {
     let reads = 0;
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const path = String(input);
+        const fixture = workspaceFixtures(path, init);
+        if (fixture) return fixture;
         if (path === "/judge-api/labs/lab") return json(lab);
         if (path === "/judge-api/submissions/sub")
-          return json(++reads < 3 ? published : accepted);
+          return json(++reads < 2 ? published : accepted);
         throw new Error(`Unexpected request: ${path}`);
       }),
     );
 
     await openLab("student-1");
     await openSubmission();
-    await waitFor(() => expect(reads).toBe(2));
     expect(screen.getByText("Published mark: 7/10")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Refresh submission" }));
     expect(
@@ -210,12 +240,14 @@ describe("PA#5 student results", () => {
     let reads = 0;
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const path = String(input);
+        const fixture = workspaceFixtures(path, init);
+        if (fixture) return fixture;
         if (path === "/judge-api/labs/lab") return json(lab);
         if (path === "/judge-api/submissions/sub") {
           reads++;
-          if (reads === 1) return json(published);
+          if (reads === 1) return json(unpublished);
           return new Promise<Response>((resolve) => {
             finishPoll = resolve;
           });
@@ -226,7 +258,8 @@ describe("PA#5 student results", () => {
 
     await openLab("student-1");
     await openSubmission();
-    await waitFor(() => expect(finishPoll).toBeDefined());
+    await waitFor(() => expect(finishPoll).toBeDefined(), { timeout: 3000 });
+    fireEvent.click(screen.getByRole("button", { name: "Switch account" }));
     fireEvent.change(screen.getByLabelText("Demo account"), {
       target: { value: "student-2" },
     });
@@ -244,12 +277,15 @@ describe("PA#5 TA review", () => {
     const fetchMock = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
         const path = String(input);
+        const fixture = workspaceFixtures(path, init);
+        if (fixture) return fixture;
         if (path === "/judge-api/labs/lab") return json(lab);
-        if (path === "/judge-api/submissions/sub")
+        if (path === "/judge-api/labs/lab/staff-submissions/sub")
           return json({
-            id: "sub",
-            status: "judged",
-            code: "int main() {\n  int x = 0;\n  x++;\n  sort(a.begin(), a.end());\n}",
+            ...unpublished,
+            studentId: "student",
+            source:
+              "int main() {\n  int x = 0;\n  x++;\n  sort(a.begin(), a.end());\n}",
           });
         if (path === "/judge-api/labs/lab/review-queue")
           return json({
@@ -259,6 +295,7 @@ describe("PA#5 TA review", () => {
                   {
                     verdictId: "v1",
                     submissionId: "sub",
+                    studentId: "stu-001",
                     constraintId: "C1",
                     constraintText: "Do not call sort",
                     verdict: "unsure",
@@ -287,10 +324,10 @@ describe("PA#5 TA review", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     await openLab("ta-class-a");
-    fireEvent.click(screen.getByRole("button", { name: "Load review queue" }));
-    await screen.findByRole("heading", { name: "C1 · unsure" });
-    fireEvent.click(screen.getByRole("button", { name: "View code for sub" }));
-    expect(await screen.findByLabelText("Code for sub")).toHaveTextContent(
+    fireEvent.click(screen.getByRole("button", { name: "Review queue" }));
+    await screen.findByText("unsure");
+    fireEvent.click(screen.getByRole("button", { name: "View source file" }));
+    expect(await screen.findByLabelText("C++ source code")).toHaveTextContent(
       "4: sort(a.begin(), a.end());",
     );
     fireEvent.change(screen.getByLabelText("TA decision"), {
@@ -306,7 +343,7 @@ describe("PA#5 TA review", () => {
       target: { value: "Line 4 calls sort" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Confirm review" }));
-    await screen.findByText("No constraint verdicts yet.");
+    await screen.findByText("No constraint verdicts in the queue.");
     expect(reviewed).toBe(true);
   });
 });

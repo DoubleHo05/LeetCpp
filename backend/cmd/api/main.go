@@ -83,6 +83,7 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{"commit": commit})
 	})
+	api.RegisterWorkspace(mux, store, auth)
 	mux.Handle("GET /labs/{labId}", api.NewGetLabHandler(store, auth))
 	mux.Handle("POST /labs", api.NewCreateLabHandler(store, auth))
 	mux.Handle("POST /labs/{labId}/submissions", api.NewSubmitHandler(store, auth, time.Now))
