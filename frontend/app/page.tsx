@@ -467,6 +467,7 @@ function LabView({
 }) {
   const path = `/labs/${id}`;
   const [lab, setLab] = useState<Detail>();
+  const [now, setNow] = useState(() => Date.now());
   const [tab, setTab] = useState("Assignment");
   const [history, setHistory] = useState<Submission[]>([]);
   const [selected, setSelected] = useState("");
@@ -501,6 +502,11 @@ function LabView({
   const tabs = student
     ? ["Assignment", "Submissions", "Appeals"]
     : ["Assignment", "Student submissions", "Review queue", "Appeals"];
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -787,8 +793,7 @@ function LabView({
                           (appeal) => appeal.verdictId === item.verdictId,
                         ) &&
                           (!lab.publishedAt ||
-                            Date.now() <=
-                              Date.parse(lab.publishedAt) + 604800000) && (
+                            now <= Date.parse(lab.publishedAt) + 604800000) && (
                             <form
                               className="stack"
                               onSubmit={(event) => {
