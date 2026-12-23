@@ -18,8 +18,25 @@ type Lab = {
   statement: string;
   constraints: Constraint[];
 };
+type LabSummary = {
+  id: string;
+  classId: string;
+  title: string;
+  opensAt: string;
+  closesAt: string;
+  published: boolean;
+};
+type SubmissionSummary = {
+  id: string;
+  filename: string;
+  status: string;
+  result?: string;
+  createdAt: string;
+};
 type Submission = {
   id: string;
+  filename?: string;
+  createdAt?: string;
   status: string;
   code?: string;
   result?: string;
@@ -65,7 +82,9 @@ export default function Home() {
   const [account, setAccount] = useState("");
   const [labId, setLabId] = useState("");
   const [lab, setLab] = useState<Lab>();
+  const [labs, setLabs] = useState<LabSummary[]>();
   const [submission, setSubmission] = useState<Submission>();
+  const [submissions, setSubmissions] = useState<SubmissionSummary[]>();
   const [items, setItems] = useState<ReviewItem[]>();
   const [reviewCode, setReviewCode] = useState<Record<string, string>>({});
   const [appeals, setAppeals] = useState<Appeal[]>();
@@ -133,8 +152,11 @@ export default function Home() {
 
   function switchAccount(value: string) {
     setAccount(value);
+    setLabId("");
     setLab(undefined);
+    setLabs(undefined);
     setSubmission(undefined);
+    setSubmissions(undefined);
     setItems(undefined);
     setReviewCode({});
     setAppeals(undefined);
@@ -153,6 +175,7 @@ export default function Home() {
       });
       setLabId(created.id);
       setLab(await api<Lab>(`/labs/${created.id}`));
+      setLabs(undefined);
       setItems(undefined);
       setReviewCode({});
       setAppeals(undefined);
@@ -170,7 +193,38 @@ export default function Home() {
         body: data,
       });
       setSubmission(queued);
+      setSubmissions((current) => [
+        {
+          id: queued.id,
+          filename: queued.filename || (data.get("file") as File).name,
+          status: queued.status,
+          createdAt: queued.createdAt || new Date().toISOString(),
+        },
+        ...(current || []).filter((item) => item.id !== queued.id),
+      ]);
     });
+  }
+
+  async function loadLabs() {
+    setLabs((await api<{ items: LabSummary[] }>("/labs")).items);
+  }
+
+  async function loadSubmissions() {
+    setSubmissions(
+      (await api<{ items: SubmissionSummary[] }>(`${labPath}/submissions`))
+        .items,
+    );
+  }
+
+  async function openLab(id: string) {
+    setLabId(id);
+    setLab(undefined);
+    setSubmission(undefined);
+    setSubmissions(undefined);
+    setItems(undefined);
+    setReviewCode({});
+    setAppeals(undefined);
+    setLab(await api<Lab>(`/labs/${encodeURIComponent(id)}`));
   }
 
   async function loadQueue() {
@@ -224,17 +278,38 @@ export default function Home() {
             </section>
           )}
 
+          <section aria-labelledby="browse-heading">
+            <h2 id="browse-heading">
+              {isStudent ? "Available labs" : "Your labs"}
+            </h2>
+            <button disabled={busy} onClick={() => run(loadLabs)}>
+              {labs ? "Refresh labs" : "Show labs"}
+            </button>
+            {labs && !labs.length && <p>No labs available yet.</p>}
+            {labs && !!labs.length && (
+              <ul>
+                {labs.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      disabled={busy}
+                      onClick={() => run(() => openLab(item.id))}
+                    >
+                      Open {item.title || "Untitled lab"}
+                    </button>{" "}
+                    {item.published ? "Published" : "Unpublished"} · closes{" "}
+                    {new Date(item.closesAt).toLocaleString()}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
           <section aria-labelledby="open-heading">
             <h2 id="open-heading">Open a lab</h2>
             <form
               onSubmit={(event) => {
                 event.preventDefault();
-                setLab(undefined);
-                setSubmission(undefined);
-                setItems(undefined);
-                setReviewCode({});
-                setAppeals(undefined);
-                run(async () => setLab(await api<Lab>(labPath)));
+                run(() => openLab(labId.trim()));
               }}
             >
               <label htmlFor="lab-id">Lab ID</label>
@@ -245,6 +320,7 @@ export default function Home() {
                   setLabId(event.target.value);
                   setLab(undefined);
                   setSubmission(undefined);
+                  setSubmissions(undefined);
                   setItems(undefined);
                   setReviewCode({});
                   setAppeals(undefined);
@@ -426,6 +502,40 @@ export default function Home() {
                         Refresh submission
                       </button>
                     </div>
+                  )}
+                  <h3>My submissions</h3>
+                  <button disabled={busy} onClick={() => run(loadSubmissions)}>
+                    {submissions
+                      ? "Refresh my submissions"
+                      : "Show my submissions"}
+                  </button>
+                  {submissions && !submissions.length && (
+                    <p>No submissions yet.</p>
+                  )}
+                  {submissions && !!submissions.length && (
+                    <ul>
+                      {submissions.map((item) => (
+                        <li key={item.id}>
+                          <button
+                            disabled={busy}
+                            onClick={() =>
+                              run(async () =>
+                                setSubmission(
+                                  await api<Submission>(
+                                    `/submissions/${encodeURIComponent(item.id)}`,
+                                  ),
+                                ),
+                              )
+                            }
+                          >
+                            Open {item.filename}
+                          </button>{" "}
+                          {item.status}
+                          {item.result && ` · ${item.result}`} ·{" "}
+                          {new Date(item.createdAt).toLocaleString()}
+                        </li>
+                      ))}
+                    </ul>
                   )}
                 </>
               ) : (

@@ -66,6 +66,24 @@ func (s *PostgresStore) Lab(id string) (*Lab, bool) {
 	return &lab, true
 }
 
+func (s *PostgresStore) ListLabs() ([]Lab, error) {
+	rows, err := s.db.Query(`SELECT id, class_id, title, opens_at, closes_at, published
+		FROM labs ORDER BY opens_at DESC, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	labs := []Lab{}
+	for rows.Next() {
+		var lab Lab
+		if err := rows.Scan(&lab.ID, &lab.ClassID, &lab.Title, &lab.OpensAt, &lab.ClosesAt, &lab.Published); err != nil {
+			return nil, err
+		}
+		labs = append(labs, lab)
+	}
+	return labs, rows.Err()
+}
+
 func (s *PostgresStore) CreateLab(lab *Lab, constraints []*Constraint) error {
 	tests, err := json.Marshal(lab.TestCases)
 	if err != nil {
@@ -216,6 +234,24 @@ func (s *PostgresStore) GetSubmission(id string) (*Submission, bool) {
 		return nil, false
 	}
 	return &sub, true
+}
+
+func (s *PostgresStore) ListSubmissions(labID, studentID string) ([]SubmissionSummary, error) {
+	rows, err := s.db.Query(`SELECT id, filename, status, result, created_at FROM submissions
+		WHERE lab_id::text = $1 AND student_id = $2 ORDER BY created_at DESC, id DESC`, labID, studentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SubmissionSummary{}
+	for rows.Next() {
+		var item SubmissionSummary
+		if err := rows.Scan(&item.ID, &item.Filename, &item.Status, &item.Result, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
 }
 
 func (s *PostgresStore) Constraints(labID string) ([]*Constraint, error) {

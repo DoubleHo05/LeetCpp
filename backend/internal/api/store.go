@@ -109,16 +109,27 @@ type Submission struct {
 	CreatedAt   time.Time `json:"createdAt"`
 }
 
+// SubmissionSummary omits source code and unpublished deductions from lists.
+type SubmissionSummary struct {
+	ID        string    `json:"id"`
+	Filename  string    `json:"filename"`
+	Status    string    `json:"status"`
+	Result    string    `json:"result,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
 // Store is the persistence the system needs.
 type Store interface {
 	ReserveModelBudget(labID string, amount, limit int64) (bool, error)
 	RefundModelBudget(labID string, amount int64) error
 	Lab(id string) (*Lab, bool)
+	ListLabs() ([]Lab, error)
 	CreateLab(lab *Lab, constraints []*Constraint) error
 	PublishLab(labID string) error
 	FindIdempotent(studentID, labID, key string) (fingerprint string, sub *Submission, ok bool)
 	CreateAndEnqueue(sub *Submission, key, fingerprint string) (bool, error)
 	GetSubmission(id string) (*Submission, bool)
+	ListSubmissions(labID, studentID string) ([]SubmissionSummary, error)
 	PublishedDeduction(submissionID string) (amount float64, published bool, err error)
 	PublishedDeductions(submissionID string) ([]PublishedDeductionItem, error)
 	CreateAppeal(verdictID, studentID, explanation string, now time.Time) (*Appeal, error)
@@ -222,6 +233,22 @@ func (s *InMemoryStore) Lab(id string) (*Lab, bool) {
 	return l, ok
 }
 
+func (s *InMemoryStore) ListLabs() ([]Lab, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	labs := make([]Lab, 0, len(s.labs))
+	for _, lab := range s.labs {
+		labs = append(labs, *lab)
+	}
+	sort.Slice(labs, func(i, j int) bool {
+		if labs[i].OpensAt.Equal(labs[j].OpensAt) {
+			return labs[i].ID < labs[j].ID
+		}
+		return labs[i].OpensAt.After(labs[j].OpensAt)
+	})
+	return labs, nil
+}
+
 // ListLabsByClass returns labs belonging to classID.
 func (s *InMemoryStore) ListLabsByClass(classID string) []*Lab {
 	s.mu.Lock()
@@ -321,6 +348,27 @@ func (s *InMemoryStore) GetSubmission(id string) (*Submission, bool) {
 	}
 	snapshot := *sub
 	return &snapshot, true
+}
+
+func (s *InMemoryStore) ListSubmissions(labID, studentID string) ([]SubmissionSummary, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	items := []SubmissionSummary{}
+	for _, sub := range s.subs {
+		if sub.LabID == labID && sub.StudentID == studentID {
+			items = append(items, SubmissionSummary{
+				ID: sub.ID, Filename: sub.Filename, Status: sub.Status,
+				Result: sub.Result, CreatedAt: sub.CreatedAt,
+			})
+		}
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].CreatedAt.Equal(items[j].CreatedAt) {
+			return items[i].ID > items[j].ID
+		}
+		return items[i].CreatedAt.After(items[j].CreatedAt)
+	})
+	return items, nil
 }
 
 // UpdateSubmissionStatus updates the status of a submission.
