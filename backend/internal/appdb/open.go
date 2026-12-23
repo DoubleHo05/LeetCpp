@@ -20,6 +20,9 @@ func Open() (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The API and worker share one small PostgreSQL instance. database/sql
+	// otherwise opens an unbounded number of connections under a request burst.
+	configurePool(db)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := db.PingContext(ctx); err != nil {
@@ -27,4 +30,9 @@ func Open() (*sql.DB, error) {
 		return nil, fmt.Errorf("connect to PostgreSQL: %w", err)
 	}
 	return db, nil
+}
+
+func configurePool(db *sql.DB) {
+	db.SetMaxOpenConns(4)
+	db.SetMaxIdleConns(4)
 }
