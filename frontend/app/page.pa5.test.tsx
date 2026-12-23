@@ -71,6 +71,68 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("Lab and submission browsing", () => {
+  it("lets a TA reopen a lab and a student reopen their submission without IDs", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === "/judge-api/labs")
+        return json({
+          items: [
+            {
+              id: "lab",
+              classId: "class-a",
+              title: "Merge sort",
+              closesAt: "2100-01-01T00:00:00Z",
+              published: false,
+            },
+          ],
+        });
+      if (path === "/judge-api/labs/lab") return json(lab);
+      if (path === "/judge-api/labs/lab/submissions")
+        return json({
+          items: [
+            {
+              id: "sub",
+              filename: "sort.cpp",
+              status: "judged",
+              result: "accepted",
+              createdAt: "2026-12-23T00:00:00Z",
+            },
+          ],
+        });
+      if (path === "/judge-api/submissions/sub") return json(unpublished);
+      throw new Error(`Unexpected request: ${path}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<Home />);
+    fireEvent.change(screen.getByLabelText("Demo account"), {
+      target: { value: "ta-class-a" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Show labs" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open Merge sort" }),
+    );
+    await screen.findByRole("heading", { name: "Merge sort" });
+
+    fireEvent.change(screen.getByLabelText("Demo account"), {
+      target: { value: "student-1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Show labs" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open Merge sort" }),
+    );
+    await screen.findByRole("heading", { name: "Merge sort" });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show my submissions" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open sort.cpp" }),
+    );
+    await screen.findByText("Submission sub");
+  });
+});
+
 describe("PA#5 student results", () => {
   it("keeps deductions private until polling sees Publish, then shows their evidence", async () => {
     let reads = 0;
