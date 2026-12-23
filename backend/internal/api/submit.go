@@ -158,7 +158,7 @@ func (h *SubmitHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		SHA256:    hex.EncodeToString(sum[:]),
 		Code:      string(content),
 		Status:    "queued",
-		CreatedAt: now.Truncate(time.Second),
+		CreatedAt: now,
 	}
 	created, err := h.store.CreateAndEnqueue(sub, key, fingerprint)
 	if errors.Is(err, errLabPublished) {
