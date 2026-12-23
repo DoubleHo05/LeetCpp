@@ -8,13 +8,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSampledQueueAndPublishAPI(t *testing.T) {
 	const lab = "seed-lab"
 	store, auth := setupTestEnvironment()
-	store.AddLab(&Lab{ID: lab, ClassID: "class-a"})
-	store.Create(&Submission{ID: "sub", LabID: lab, StudentID: "u-stu1", Status: "judged"}, "u-stu1", lab, "key", "fp")
+	store.AddLab(&Lab{ID: lab, ClassID: "class-a", ClosesAt: time.Now().Add(-time.Hour)})
+	store.AddConstraint(&Constraint{ID: "violation", LabID: lab, Text: "No sort", Deduction: 2.5})
+	store.Create(&Submission{ID: "sub", LabID: lab, StudentID: "u-stu1", Status: "judged", Code: "sort();"}, "u-stu1", lab, "key", "fp")
 	add := func(id, verdict string) {
 		t.Helper()
 		if err := store.SaveVerdict(&Verdict{ID: id, SubmissionID: "sub", ConstraintID: id, Verdict: verdict}); err != nil {
@@ -62,16 +64,16 @@ func TestSampledQueueAndPublishAPI(t *testing.T) {
 			t.Fatalf("%d passes: unexpected queue %v", n, ids)
 		}
 	}
-	want := []string{"pass-10", "pass-3", "unsure", "violation"}
+	want := []string{"pass-10", "pass-3", "violation", "unsure"}
 	const publish = "/labs/" + lab + "/publish"
 	for _, id := range want {
-		if ids := queue(); !slices.Equal(ids, want) {
-			t.Fatalf("fixed seed queue %v, want %v", ids, want)
+		if ids := queue(); !slices.Equal(ids, []string{"pass-10", "pass-3", "unsure", "violation"}) {
+			t.Fatalf("fixed seed queue %v", ids)
 		}
 		call("POST", publish, ta, "", 409)
-		body := `{"deduction":0}`
+		body := `{"verdict":"pass"}`
 		if id == "violation" {
-			body = `{"deduction":2.5}`
+			body = `{"verdict":"violation"}`
 		}
 		call("POST", "/verdicts/"+id+"/review", ta, body, 200)
 	}
@@ -79,6 +81,13 @@ func TestSampledQueueAndPublishAPI(t *testing.T) {
 	if strings.Contains(before.Body.String(), `"deductionApplied"`) {
 		t.Fatalf("unpublished deduction exposed: %s", before.Body)
 	}
+	if strings.Contains(before.Body.String(), `"code"`) {
+		t.Fatalf("student response exposed review code: %s", before.Body)
+	}
+	if taView := call("GET", "/submissions/sub", ta, "", 200); !strings.Contains(taView.Body.String(), `"code":"sort();"`) {
+		t.Fatalf("TA cannot inspect submission code: %s", taView.Body)
+	}
+	call("GET", "/submissions/sub", "token-ta-2", "", 404)
 	call("POST", publish, "token-student-1", "", 403)
 	call("POST", publish, "token-ta-2", "", 404)
 	state, _ := store.Lab(lab)
