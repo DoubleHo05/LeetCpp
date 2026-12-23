@@ -1,6 +1,7 @@
 """Exercise the PA#3 API with a separate model-off worker and a local test database."""
 
 import argparse
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -68,12 +69,14 @@ def lab_payload(data, problem_id, title):
 
 def exercise(base, worker, env):
     sort_merge = lab_payload(DATA, "sort-merge", "Sort with merge sort")
+    closes_at = datetime.now(timezone.utc) + timedelta(seconds=20)
+    sort_merge["closesAt"] = closes_at.isoformat().replace("+00:00", "Z")
     lab = request(base, "/labs", "ta-class-a", 201, data=sort_merge)["id"]
     public_lab = request(base, f"/labs/{lab}", "student-1", 200)
     assert public_lab["constraints"] and "tests" not in public_lab
     request(base, f"/labs/{lab}", "ta-class-b", 404)
     submitted = {}
-    for name in ("s01", "s04", "s09"):
+    for name in ("s01", "s09", "s04"):
         source = DATA / "solutions" / "sort-merge" / f"{name}.cpp"
         first = submit(base, lab, source, "student-1", name, 201)
         assert submit(base, lab, source, "student-1", name, 200) == first
@@ -84,7 +87,7 @@ def exercise(base, worker, env):
     publish = f"/labs/{lab}/publish"
     request(base, queue, "ta-class-b", 404)
     request(base, queue, "student-1", 403)
-    request(base, publish, "ta-class-a", 409, data=b"")
+    assert request(base, publish, "ta-class-a", 409, data=b"")["type"].endswith("submission-window-open")
 
     def all_judged():
         return all(request(base, f"/submissions/{sid}", "student-1", 200)["status"] == "judged"
@@ -105,16 +108,14 @@ def exercise(base, worker, env):
         request(base, f"/submissions/{sid}", "student-2", 404)
 
     verdicts = request(base, queue, "ta-class-a", 200)["items"]
-    assert len(verdicts) == 5, verdicts
-    assert len({(v["submissionId"], v["constraintId"]) for v in verdicts}) == 5
+    assert len(verdicts) == 2, verdicts
+    assert {v["submissionId"] for v in verdicts} == {submitted["s04"]}, verdicts
+    assert {v["constraintId"] for v in verdicts} == {"C1", "C2"}, verdicts
     by_pair = {(v["submissionId"], v["constraintId"]): v for v in verdicts}
-    passes = [v for v in verdicts if v["verdict"] == "pass"]
-    assert len(passes) == 1 and passes[0]["constraintId"] == "C1"
-    assert passes[0]["submissionId"] in (submitted["s01"], submitted["s09"])
     violated = by_pair[submitted["s04"], "C1"]
     assert violated["verdict"] == "violation" and violated["defaultDeduction"] == 3
     assert any(e["line"] == 11 and "sort(" in e["text"] for e in violated["evidence"])
-    assert all(by_pair[sid, "C2"]["verdict"] == "unsure" for sid in submitted.values())
+    assert by_pair[submitted["s04"], "C2"]["verdict"] == "unsure"
 
     team = ROOT / "eval" / "team-cases"
     team_lab = request(base, "/labs", "ta-class-a", 201,
@@ -140,20 +141,22 @@ def exercise(base, worker, env):
             proc.terminate()
             proc.wait(timeout=10)
 
+    wait_for(lambda: datetime.now(timezone.utc) >= closes_at, 30)
     request(base, publish, "ta-class-a", 409, data=b"")
-    request(base, f"/verdicts/{violated['verdictId']}/review", "ta-class-b", 404, data={"deduction": 3})
+    request(base, f"/verdicts/{violated['verdictId']}/review", "ta-class-b", 404, data={"verdict": "violation"})
     for verdict in verdicts:
         request(base, f"/verdicts/{verdict['verdictId']}/review", "ta-class-a", 200,
-                data={"deduction": 3 if verdict == violated else 0})
+                data={"verdict": "violation" if verdict == violated else "pass"})
     marked = f"/submissions/{submitted['s04']}"
     assert "deductionApplied" not in request(base, marked, "student-1", 200)
     request(base, publish, "student-1", 403, data=b"")
     request(base, publish, "ta-class-b", 404, data=b"")
     request(base, publish, "ta-class-a", 200, data=b"")
     assert request(base, marked, "student-1", 200)["deductionApplied"] == 3
-    assert request(base, f"/submissions/{submitted['s01']}", "student-1", 200)["deductionApplied"] == 0
+    assert "deductionApplied" not in request(base, f"/submissions/{submitted['s01']}", "student-1", 200)
+    assert "deductionApplied" not in request(base, f"/submissions/{submitted['s09']}", "student-1", 200)
     request(base, marked, "student-2", 404)
-    print("API/worker flow passed, including the sampled review queue and ten team solutions")
+    print("API/worker flow passed, including the counted submission and ten team solutions")
 
 
 def main():

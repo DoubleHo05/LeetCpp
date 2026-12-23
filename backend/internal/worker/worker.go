@@ -79,27 +79,36 @@ func (w *Worker) ProcessNextJob(ctx context.Context) (bool, error) {
 	if !ok {
 		return false, errors.Join(errors.New("submission not found for job"), w.store.RetryJob(job))
 	}
+	log.Printf("submission_id=%s job_id=%s stage=queue.dequeued queue_age_ms=%d", sub.ID, job.ID, time.Since(job.CreatedAt).Milliseconds())
 
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
+	startedAt := time.Now()
 	result, testResults, err := w.runTests(ctx, sub)
 	if err != nil {
+		log.Printf("submission_id=%s job_id=%s stage=tests.failed duration_ms=%d error=%v", sub.ID, job.ID, time.Since(startedAt).Milliseconds(), err)
 		return false, errors.Join(err, w.store.RetryJob(job))
 	}
+	log.Printf("submission_id=%s job_id=%s stage=tests.completed result=%s duration_ms=%d", sub.ID, job.ID, result, time.Since(startedAt).Milliseconds())
 	var verdicts []*api.Verdict
 	if result == "accepted" {
 		constraints, err := w.store.Constraints(sub.LabID)
 		if err != nil {
 			return false, errors.Join(err, w.store.RetryJob(job))
 		}
+		judgeStartedAt := time.Now()
 		verdicts, err = w.judge.JudgeSubmission(ctx, sub, constraints)
 		if err != nil || ctx.Err() != nil {
+			log.Printf("submission_id=%s job_id=%s stage=judge.failed duration_ms=%d error=%v", sub.ID, job.ID, time.Since(judgeStartedAt).Milliseconds(), errors.Join(err, ctx.Err()))
 			return false, errors.Join(err, ctx.Err(), w.store.RetryJob(job))
 		}
+		log.Printf("submission_id=%s job_id=%s stage=judge.completed duration_ms=%d verdict_count=%d", sub.ID, job.ID, time.Since(judgeStartedAt).Milliseconds(), len(verdicts))
 	}
 	if err := w.store.FinishJob(job, result, testResults, verdicts); err != nil {
+		log.Printf("submission_id=%s job_id=%s stage=verdicts.persist_failed error=%v", sub.ID, job.ID, err)
 		return false, errors.Join(err, w.store.RetryJob(job))
 	}
+	log.Printf("submission_id=%s job_id=%s stage=verdicts.persisted result=%s verdict_count=%d total_ms=%d", sub.ID, job.ID, result, len(verdicts), time.Since(startedAt).Milliseconds())
 	return true, nil
 }
 
@@ -117,11 +126,13 @@ func (w *Worker) runTests(ctx context.Context, sub *api.Submission) (string, []s
 		if test.ExpectedOutput == nil {
 			return "", nil, errors.New("lab test has no expected output")
 		}
+		testStartedAt := time.Now()
 		run, err := w.runner.Run(ctx, sub.Code, test.Input)
 		if err != nil {
 			return "", nil, err
 		}
 		results[i] = testResult(run, *test.ExpectedOutput)
+		log.Printf("submission_id=%s stage=sandbox.test_completed test_index=%d result=%s duration_ms=%d", sub.ID, i, results[i], time.Since(testStartedAt).Milliseconds())
 		if results[i] == "compile_error" {
 			for j := range results {
 				results[j] = "compile_error"

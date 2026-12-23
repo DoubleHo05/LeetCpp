@@ -3,6 +3,8 @@ package api
 import (
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -10,14 +12,15 @@ import (
 // Lab is the assignment a submission belongs to. Submissions are accepted
 // while now is inside [OpensAt, ClosesAt].
 type Lab struct {
-	ID        string     `json:"id"`
-	ClassID   string     `json:"classId"`
-	Title     string     `json:"title,omitempty"`
-	Statement string     `json:"statement,omitempty"`
-	OpensAt   time.Time  `json:"opensAt"`
-	ClosesAt  time.Time  `json:"closesAt"`
-	Published bool       `json:"published"`
-	TestCases []TestCase `json:"-"`
+	ID          string     `json:"id"`
+	ClassID     string     `json:"classId"`
+	Title       string     `json:"title,omitempty"`
+	Statement   string     `json:"statement,omitempty"`
+	OpensAt     time.Time  `json:"opensAt"`
+	ClosesAt    time.Time  `json:"closesAt"`
+	Published   bool       `json:"published"`
+	PublishedAt *time.Time `json:"publishedAt,omitempty"`
+	TestCases   []TestCase `json:"-"`
 }
 
 type TestCase struct {
@@ -38,6 +41,16 @@ type Constraint struct {
 type EvidenceLine struct {
 	Line int    `json:"line"`
 	Text string `json:"text"`
+}
+
+// PublishedDeductionItem is a TA-confirmed deduction visible to its student owner.
+type PublishedDeductionItem struct {
+	VerdictID      string         `json:"verdictId"`
+	ConstraintID   string         `json:"constraintId"`
+	ConstraintText string         `json:"constraintText"`
+	Amount         float64        `json:"amount"`
+	Evidence       []EvidenceLine `json:"evidence"`
+	Reason         string         `json:"reason"`
 }
 
 // Verdict represents a judgment on a (submission, constraint) pair.
@@ -107,18 +120,25 @@ type Store interface {
 	CreateAndEnqueue(sub *Submission, key, fingerprint string) (bool, error)
 	GetSubmission(id string) (*Submission, bool)
 	PublishedDeduction(submissionID string) (amount float64, published bool, err error)
+	PublishedDeductions(submissionID string) ([]PublishedDeductionItem, error)
+	CreateAppeal(verdictID, studentID, explanation string, now time.Time) (*Appeal, error)
+	DecideAppeal(appealID string, actor *User, accept bool, reason string, now time.Time) error
+	AppealsForSubmission(submissionID string) ([]Appeal, error)
+	PendingAppeals(labID string) ([]Appeal, error)
 	Constraints(labID string) ([]*Constraint, error)
 	DequeueJob() (*Job, error)
 	FinishJob(job *Job, result string, testResults []string, verdicts []*Verdict) error
 	RetryJob(job *Job) error
 	ReviewItems(labID string) ([]ReviewItem, error)
-	ReviewVerdictAs(verdictID string, deduction float64, user *User, reason ...string) error
+	ReviewVerdictAs(verdictID, decision string, evidence []EvidenceLine, user *User, reason string) error
 	LogModelCall(log *ModelCallLog) error
 }
 
 var (
-	ErrLabExists    = errors.New("lab already exists")
-	errLabPublished = errors.New("lab already published")
+	ErrLabExists     = errors.New("lab already exists")
+	errLabPublished  = errors.New("lab already published")
+	errLabStillOpen  = errors.New("cannot publish before the submission deadline")
+	errInvalidReview = errors.New("invalid verdict decision or evidence")
 )
 
 type idemRecord struct {
@@ -128,30 +148,34 @@ type idemRecord struct {
 
 // InMemoryStore is a Store safe for concurrent use.
 type InMemoryStore struct {
-	modelBudget map[string]int64
-	mu          sync.Mutex
-	labs        map[string]*Lab
-	subs        map[string]*Submission
-	idem        map[string]idemRecord
-	constraints map[string][]*Constraint
-	jobs        []*Job
-	verdicts    map[string]*Verdict // key: submissionID + ":" + constraintID
-	verdictByID map[string]*Verdict // key: verdict.ID
-	callLogs    []*ModelCallLog
+	modelBudget     map[string]int64
+	mu              sync.Mutex
+	labs            map[string]*Lab
+	subs            map[string]*Submission
+	idem            map[string]idemRecord
+	constraints     map[string][]*Constraint
+	jobs            []*Job
+	verdicts        map[string]*Verdict // key: submissionID + ":" + constraintID
+	verdictByID     map[string]*Verdict // key: verdict.ID
+	callLogs        []*ModelCallLog
+	appeals         map[string]*Appeal
+	appealByVerdict map[string]*Appeal
 }
 
 // NewInMemoryStore returns an empty store.
 func NewInMemoryStore() *InMemoryStore {
 	return &InMemoryStore{
-		modelBudget: make(map[string]int64),
-		labs:        map[string]*Lab{},
-		subs:        map[string]*Submission{},
-		idem:        map[string]idemRecord{},
-		constraints: map[string][]*Constraint{},
-		jobs:        []*Job{},
-		verdicts:    map[string]*Verdict{},
-		verdictByID: map[string]*Verdict{},
-		callLogs:    []*ModelCallLog{},
+		modelBudget:     make(map[string]int64),
+		labs:            map[string]*Lab{},
+		subs:            map[string]*Submission{},
+		idem:            map[string]idemRecord{},
+		constraints:     map[string][]*Constraint{},
+		jobs:            []*Job{},
+		verdicts:        map[string]*Verdict{},
+		verdictByID:     map[string]*Verdict{},
+		callLogs:        []*ModelCallLog{},
+		appeals:         map[string]*Appeal{},
+		appealByVerdict: map[string]*Appeal{},
 	}
 }
 
@@ -220,10 +244,13 @@ func (s *InMemoryStore) PublishLab(labID string) error {
 	if !ok {
 		return errors.New("lab not found")
 	}
+	if time.Now().Before(l.ClosesAt) {
+		return errLabStillOpen
+	}
 
-	// Check all submissions in this lab
+	// Only a student's counted submission can block publication.
 	for _, sub := range s.subs {
-		if sub.LabID != labID {
+		if sub.LabID != labID || s.latestSubmissionLocked(labID, sub.StudentID) != sub {
 			continue
 		}
 		if sub.Status == "queued" || sub.Status == "judging" {
@@ -238,6 +265,10 @@ func (s *InMemoryStore) PublishLab(labID string) error {
 
 	snapshot := *l
 	snapshot.Published = true
+	if snapshot.PublishedAt == nil {
+		now := time.Now().UTC()
+		snapshot.PublishedAt = &now
+	}
 	s.labs[labID] = &snapshot
 	return nil
 }
@@ -457,21 +488,59 @@ func (s *InMemoryStore) PublishedDeduction(submissionID string) (float64, bool, 
 	if lab == nil || !lab.Published {
 		return 0, false, nil
 	}
+	if s.latestSubmissionLocked(sub.LabID, sub.StudentID) != sub {
+		return 0, false, nil
+	}
 	var amount float64
 	for _, verdict := range s.verdicts {
-		if verdict.SubmissionID == submissionID && verdict.ReviewedByTA {
+		if verdict.SubmissionID == submissionID && verdict.ReviewedByTA && verdict.Verdict == "violation" {
 			amount += verdict.DeductionApplied
 		}
 	}
 	return amount, true, nil
 }
 
-// ReviewVerdict records TA review decision and deduction for a verdict.
-func (s *InMemoryStore) ReviewVerdict(verdictID string, deduction float64) error {
-	return s.ReviewVerdictAs(verdictID, deduction, nil)
+func (s *InMemoryStore) PublishedDeductions(submissionID string) ([]PublishedDeductionItem, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sub := s.subs[submissionID]
+	if sub == nil || s.labs[sub.LabID] == nil || !s.labs[sub.LabID].Published {
+		return []PublishedDeductionItem{}, nil
+	}
+	if s.latestSubmissionLocked(sub.LabID, sub.StudentID) != sub {
+		return []PublishedDeductionItem{}, nil
+	}
+	items := make([]PublishedDeductionItem, 0)
+	for _, verdict := range s.verdicts {
+		if verdict.SubmissionID != submissionID || !verdict.ReviewedByTA || verdict.Verdict != "violation" || verdict.DeductionApplied <= 0 {
+			continue
+		}
+		item := PublishedDeductionItem{
+			VerdictID: verdict.ID, ConstraintID: verdict.ConstraintID,
+			Amount: verdict.DeductionApplied, Evidence: append([]EvidenceLine{}, verdict.Evidence...),
+			Reason: verdict.Reason,
+		}
+		if item.Reason == "" {
+			item.Reason = "The evidence lines violate this constraint."
+		}
+		for _, constraint := range s.constraints[sub.LabID] {
+			if constraint.ID == verdict.ConstraintID {
+				item.ConstraintText = constraint.Text
+				break
+			}
+		}
+		items = append(items, item)
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].ConstraintID < items[j].ConstraintID })
+	return items, nil
 }
 
-func (s *InMemoryStore) ReviewVerdictAs(verdictID string, deduction float64, user *User, reason ...string) error {
+// ReviewVerdict records a TA decision without an authenticated actor in tests.
+func (s *InMemoryStore) ReviewVerdict(verdictID, decision string) error {
+	return s.ReviewVerdictAs(verdictID, decision, nil, nil, "")
+}
+
+func (s *InMemoryStore) ReviewVerdictAs(verdictID, decision string, evidence []EvidenceLine, user *User, reason string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, ok := s.verdictByID[verdictID]
@@ -491,9 +560,54 @@ func (s *InMemoryStore) ReviewVerdictAs(verdictID string, deduction float64, use
 			return errLabPublished
 		}
 	}
+	if decision != "pass" && decision != "violation" {
+		return errInvalidReview
+	}
+	var deduction float64
+	if decision == "violation" {
+		sub := s.subs[v.SubmissionID]
+		if sub == nil {
+			return errors.New("verdict not found")
+		}
+		if (v.Verdict != "violation" && len(evidence) == 0) || (len(evidence) > 0 && !evidenceMatchesCode(evidence, sub.Code)) {
+			return errInvalidReview
+		}
+		found := false
+		for _, constraint := range s.constraints[sub.LabID] {
+			if constraint.ID == v.ConstraintID {
+				deduction = constraint.Deduction
+				found = true
+				break
+			}
+		}
+		if !found {
+			return errInvalidReview
+		}
+	}
+	v.Verdict = decision
 	v.DeductionApplied = deduction
 	v.ReviewedByTA = true
+	if len(evidence) > 0 {
+		v.Evidence = append([]EvidenceLine(nil), evidence...)
+	}
+	if deduction > 0 {
+		if strings.TrimSpace(reason) != "" {
+			v.Reason = strings.TrimSpace(reason)
+		} else if v.Reason == "" {
+			v.Reason = "The evidence lines violate this constraint."
+		}
+	}
 	return nil
+}
+
+func evidenceMatchesCode(evidence []EvidenceLine, code string) bool {
+	lines := strings.Split(code, "\n")
+	for _, item := range evidence {
+		if item.Line < 1 || item.Line > len(lines) || strings.TrimSpace(item.Text) != strings.TrimSpace(lines[item.Line-1]) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *InMemoryStore) ReviewItems(labID string) ([]ReviewItem, error) {
@@ -510,7 +624,7 @@ func (s *InMemoryStore) reviewItemsLocked(labID string) []ReviewItem {
 	items := make([]ReviewItem, 0)
 	for _, verdict := range s.verdicts {
 		sub := s.subs[verdict.SubmissionID]
-		if sub == nil || sub.LabID != labID {
+		if sub == nil || sub.LabID != labID || s.latestSubmissionLocked(labID, sub.StudentID) != sub {
 			continue
 		}
 		item := ReviewItem{
@@ -527,6 +641,26 @@ func (s *InMemoryStore) reviewItemsLocked(labID string) []ReviewItem {
 		items = append(items, item)
 	}
 	return sampleReviewQueue(labID, items)
+}
+
+// latestSubmissionLocked applies FAQ-02's latest-before-deadline rule.
+// Callers hold s.mu.
+func (s *InMemoryStore) latestSubmissionLocked(labID, studentID string) *Submission {
+	lab := s.labs[labID]
+	if lab == nil {
+		return nil
+	}
+	var latest *Submission
+	for _, sub := range s.subs {
+		if sub.LabID != labID || sub.StudentID != studentID || sub.CreatedAt.After(lab.ClosesAt) {
+			continue
+		}
+		if latest == nil || sub.CreatedAt.After(latest.CreatedAt) ||
+			(sub.CreatedAt.Equal(latest.CreatedAt) && sub.ID > latest.ID) {
+			latest = sub
+		}
+	}
+	return latest
 }
 
 // LogModelCall saves an audit entry for an LLM call.

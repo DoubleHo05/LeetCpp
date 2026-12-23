@@ -39,6 +39,7 @@ type Lab = {
   opensAt: string;
   closesAt: string;
   published: boolean;
+  publishedAt?: string;
 };
 type Detail = Lab & {
   statement: string;
@@ -53,11 +54,10 @@ type Workspace = {
 type Evidence = { line: number; text: string }[];
 type Deduction = {
   verdictId: string;
-  constraint: string;
+  constraintText: string;
   amount: number;
   reason: string;
   evidence: Evidence;
-  canAppeal: boolean;
 };
 type Submission = {
   id: string;
@@ -67,6 +67,8 @@ type Submission = {
   result?: string;
   testResults?: string[];
   deductionApplied?: number;
+  score?: number;
+  appeals?: Appeal[];
   deductions?: Deduction[];
 };
 type Review = {
@@ -77,17 +79,18 @@ type Review = {
   constraintText: string;
   verdict: string;
   reason?: string;
-  reviewReason?: string;
   evidence: Evidence;
   defaultDeduction: number;
   appliedDeduction: number;
   reviewed: boolean;
 };
 type Appeal = {
+  id: string;
   verdictId: string;
   submissionId: string;
-  constraint: string;
-  originalDeduction: number;
+  studentId: string;
+  priorDeduction: number;
+  newDeduction: number;
   explanation: string;
   status: string;
   createdAt: string;
@@ -423,12 +426,32 @@ function SourcePanel({ item }: { item: SubmissionSource }) {
         <code>
           {item.source
             .split(/\r?\n/)
-            .map((line, index) => `${String(index + 1).padStart(4)}  ${line}`)
+            .map((line, index) => `${String(index + 1).padStart(4)}: ${line}`)
             .join("\n")}
         </code>
       </pre>
     </section>
   );
+}
+
+function StudentAppeals({ items }: { items?: Appeal[] }) {
+  return items?.length ? (
+    <div>
+      {items.map((item) => (
+        <article className="record" key={item.id}>
+          <strong>Status: {item.status}</strong>
+          <p>Your explanation: {item.explanation}</p>
+          {item.decisionReason && <p>TA reason: {item.decisionReason}</p>}
+          {item.decidedAt && (
+            <p className="muted">
+              {item.decidedBy} · {date(item.decidedAt)} · {item.priorDeduction}{" "}
+              → {item.newDeduction} pts
+            </p>
+          )}
+        </article>
+      ))}
+    </div>
+  ) : null;
 }
 
 function LabView({
@@ -512,7 +535,13 @@ function LabView({
               item.id === result.id ? { ...item, ...result } : item,
             ),
           );
-          if (result.status !== "judged") timer = setTimeout(poll, 1800);
+          if (
+            result.status !== "judged" ||
+            (!lab?.published && result.score === undefined) ||
+            result.appeals?.some((item) => item.status === "pending")
+          ) {
+            timer = setTimeout(poll, 1800);
+          }
         }
       } catch (err) {
         if (!controller.signal.aborted) setError(message(err));
@@ -523,7 +552,7 @@ function LabView({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [api, selected]);
+  }, [api, selected, lab?.published]);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -559,7 +588,15 @@ function LabView({
     });
   }
   async function loadAppeals() {
-    setAppeals(await api<Appeal[]>(`${path}/appeals`));
+    if (student) {
+      const id = selected || history[0]?.id;
+      if (id) {
+        setSelected(id);
+        setSubmission(await api<Submission>(`/submissions/${id}`));
+      }
+      return;
+    }
+    setAppeals((await api<{ items: Appeal[] }>(`${path}/appeals`)).items);
   }
   function openTab(name: string) {
     if (name !== tab) setSource(undefined);
@@ -701,6 +738,24 @@ function LabView({
             <h2>Judge result</h2>
             {submission ? (
               <>
+                <div className="row">
+                  <p className="muted">Submission {submission.id}</p>
+                  <button
+                    className="quiet"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () =>
+                        setSubmission(
+                          await api<Submission>(
+                            `/submissions/${submission.id}`,
+                          ),
+                        ),
+                      )
+                    }
+                  >
+                    Refresh submission
+                  </button>
+                </div>
                 <p
                   className="badge"
                   role="status"
@@ -719,46 +774,59 @@ function LabView({
                     <h3>
                       Published deduction: {submission.deductionApplied} points
                     </h3>
+                    {submission.score !== undefined && (
+                      <p>Published mark: {submission.score}/10</p>
+                    )}
                     {submission.deductions?.map((item) => (
                       <article className="record" key={item.verdictId}>
-                        <strong>
-                          {item.constraint} · {item.amount} pts
-                        </strong>
-                        {item.reason && <p>{item.reason}</p>}
+                        <strong>{item.constraintText}</strong>
+                        <p>Deduction: {item.amount} points</p>
+                        {item.reason && <p>Reason: {item.reason}</p>}
                         <EvidenceBlock evidence={item.evidence} />
-                        {item.canAppeal && (
-                          <form
-                            className="stack"
-                            onSubmit={(event) => {
-                              event.preventDefault();
-                              const data = new FormData(event.currentTarget);
-                              void run(async () => {
-                                await api(
-                                  `/verdicts/${item.verdictId}/appeal`,
-                                  post({
-                                    explanation: data.get("explanation"),
-                                  }),
-                                );
-                                await loadAppeals();
-                                setTab("Appeals");
-                                setNotice("Appeal submitted.");
-                              });
-                            }}
-                          >
-                            <label>
-                              Appeal explanation
-                              <textarea
-                                name="explanation"
-                                required
-                                maxLength={2000}
-                                rows={2}
-                              />
-                            </label>
-                            <button disabled={busy}>Submit appeal</button>
-                          </form>
-                        )}
+                        {!submission.appeals?.some(
+                          (appeal) => appeal.verdictId === item.verdictId,
+                        ) &&
+                          (!lab.publishedAt ||
+                            Date.now() <=
+                              Date.parse(lab.publishedAt) + 604800000) && (
+                            <form
+                              className="stack"
+                              onSubmit={(event) => {
+                                event.preventDefault();
+                                const data = new FormData(event.currentTarget);
+                                void run(async () => {
+                                  await api(
+                                    `/verdicts/${item.verdictId}/appeals`,
+                                    post({
+                                      explanation: data.get("explanation"),
+                                    }),
+                                  );
+                                  setSubmission(
+                                    await api<Submission>(
+                                      `/submissions/${submission.id}`,
+                                    ),
+                                  );
+                                  setNotice("Appeal submitted.");
+                                });
+                              }}
+                            >
+                              <label>
+                                Appeal explanation
+                                <textarea
+                                  name="explanation"
+                                  required
+                                  maxLength={2000}
+                                  rows={2}
+                                />
+                              </label>
+                              <button disabled={busy}>
+                                Appeal this deduction
+                              </button>
+                            </form>
+                          )}
                       </article>
                     ))}
+                    <StudentAppeals items={submission.appeals} />
                   </>
                 )}
               </>
@@ -854,7 +922,7 @@ function LabView({
               Refresh queue
             </button>
             <button
-              disabled={busy || lab.published}
+              disabled={busy || lab.published || phase(lab) !== "Closed"}
               onClick={() =>
                 void run(async () => {
                   await api(`${path}/publish`, { method: "POST" });
@@ -934,7 +1002,16 @@ function LabView({
                       await api(
                         `/verdicts/${item.verdictId}/review`,
                         post({
-                          deduction: Number(data.get("deduction")),
+                          verdict: data.get("verdict"),
+                          evidence:
+                            data.get("line") && data.get("evidence")
+                              ? [
+                                  {
+                                    line: Number(data.get("line")),
+                                    text: data.get("evidence"),
+                                  },
+                                ]
+                              : [],
                           reason: data.get("reason"),
                         }),
                       );
@@ -944,29 +1021,37 @@ function LabView({
                   }}
                 >
                   <label>
-                    Deduction
-                    <input
-                      name="deduction"
-                      type="number"
-                      min="0"
-                      max="10"
-                      step="0.01"
+                    TA decision
+                    <select
+                      name="verdict"
                       defaultValue={
-                        item.reviewed
-                          ? item.appliedDeduction
-                          : item.verdict === "violation"
-                            ? item.defaultDeduction
-                            : 0
+                        item.verdict === "unsure" ? "" : item.verdict
                       }
                       required
-                    />
+                    >
+                      <option value="" disabled>
+                        Choose a decision
+                      </option>
+                      <option value="pass">Pass · 0 points</option>
+                      <option value="violation">
+                        Violation · {item.defaultDeduction} points
+                      </option>
+                    </select>
                   </label>
                   <label>
-                    Review reason
+                    Evidence line
+                    <input name="line" type="number" min="1" />
+                  </label>
+                  <label>
+                    Code at that line
+                    <input name="evidence" />
+                  </label>
+                  <label>
+                    Reason for student
                     <input
                       name="reason"
                       maxLength={2000}
-                      defaultValue={item.reviewReason}
+                      defaultValue={item.reviewed ? item.reason : undefined}
                       required
                     />
                   </label>
@@ -991,92 +1076,96 @@ function LabView({
               Refresh appeals
             </button>
           </div>
-          {!appeals.length && <p className="muted">No appeals for this lab.</p>}
-          {appeals.map((item) => (
-            <article className="record" key={item.verdictId}>
-              <div className="row">
-                <strong>
-                  {item.constraint} · {item.originalDeduction} pts
-                </strong>
-                <span className="badge" data-status={item.status}>
-                  {item.status}
-                </span>
-              </div>
-              <p className="muted">
-                {date(item.createdAt)} · {item.submissionId}
-              </p>
-              <p>{item.explanation}</p>
-              {!student && (
-                <>
-                  <div className="actions source-actions">
-                    <button
-                      className="quiet"
-                      disabled={busy}
-                      onClick={() =>
-                        showSource(item.submissionId, item.verdictId)
-                      }
-                    >
-                      {source?.key === item.verdictId
-                        ? "Hide source file"
-                        : "View source file"}
-                    </button>
-                  </div>
-                  {source?.key === item.verdictId && (
-                    <SourcePanel item={source.item} />
-                  )}
-                </>
-              )}
-              {item.decidedAt && (
-                <p>
+          {student && <StudentAppeals items={submission?.appeals} />}
+          {!student && !appeals.length && (
+            <p className="muted">No pending appeals for this lab.</p>
+          )}
+          {!student &&
+            appeals.map((item) => (
+              <article className="record" key={item.verdictId}>
+                <div className="row">
                   <strong>
-                    {item.decidedBy} · {date(item.decidedAt)}
+                    {item.studentId} · {item.priorDeduction} pts
                   </strong>
-                  <br />
-                  {item.decisionReason}
+                  <span className="badge" data-status={item.status}>
+                    {item.status}
+                  </span>
+                </div>
+                <p className="muted">
+                  {date(item.createdAt)} · {item.submissionId}
                 </p>
-              )}
-              {item.status === "pending" && role === "ta" && (
-                <form
-                  className="stack"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    const data = new FormData(event.currentTarget);
-                    void run(async () => {
-                      await api(
-                        `/appeals/${item.verdictId}/decision`,
-                        post({
-                          decision: data.get("decision"),
-                          reason: data.get("reason"),
-                        }),
-                      );
-                      await loadAppeals();
-                      setNotice("Appeal decision saved.");
-                    });
-                  }}
-                >
-                  <label>
-                    Decision
-                    <select name="decision">
-                      <option value="accepted">
-                        Accept and remove deduction
-                      </option>
-                      <option value="rejected">Reject appeal</option>
-                    </select>
-                  </label>
-                  <label>
-                    Decision reason
-                    <textarea
-                      name="reason"
-                      maxLength={2000}
-                      rows={2}
-                      required
-                    />
-                  </label>
-                  <button disabled={busy}>Save decision</button>
-                </form>
-              )}
-            </article>
-          ))}
+                <p>{item.explanation}</p>
+                {!student && (
+                  <>
+                    <div className="actions source-actions">
+                      <button
+                        className="quiet"
+                        disabled={busy}
+                        onClick={() =>
+                          showSource(item.submissionId, item.verdictId)
+                        }
+                      >
+                        {source?.key === item.verdictId
+                          ? "Hide source file"
+                          : "View source file"}
+                      </button>
+                    </div>
+                    {source?.key === item.verdictId && (
+                      <SourcePanel item={source.item} />
+                    )}
+                  </>
+                )}
+                {item.decidedAt && (
+                  <p>
+                    <strong>
+                      {item.decidedBy} · {date(item.decidedAt)}
+                    </strong>
+                    <br />
+                    {item.decisionReason}
+                  </p>
+                )}
+                {item.status === "pending" && (
+                  <form
+                    className="stack"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const data = new FormData(event.currentTarget);
+                      void run(async () => {
+                        await api(
+                          `/appeals/${item.id}/decision`,
+                          post({
+                            decision: data.get("decision"),
+                            reason: data.get("reason"),
+                          }),
+                        );
+                        await loadAppeals();
+                        setNotice("Appeal decision saved.");
+                      });
+                    }}
+                  >
+                    <label>
+                      Decision
+                      <select name="decision">
+                        <option value="accepted">
+                          Accept and remove deduction
+                        </option>
+                        <option value="rejected">Reject appeal</option>
+                      </select>
+                    </label>
+                    <label>
+                      Decision reason
+                      <textarea
+                        name="reason"
+                        maxLength={2000}
+                        rows={2}
+                        required
+                      />
+                    </label>
+                    <button disabled={busy}>Save decision</button>
+                  </form>
+                )}
+              </article>
+            ))}
         </section>
       )}
     </>

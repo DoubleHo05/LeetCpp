@@ -85,7 +85,7 @@ describe("LeeTKOB workspace", () => {
       deductions: [
         {
           verdictId: "v-1",
-          constraint: "Use merge sort",
+          constraintText: "Use merge sort",
           amount: 3,
           reason: "Reviewed by TA",
           canAppeal: true,
@@ -117,7 +117,7 @@ describe("LeeTKOB workspace", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("4: sort(a);")).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Submit appeal" }),
+      screen.getByRole("button", { name: "Appeal this deduction" }),
     ).toBeInTheDocument();
   });
 
@@ -137,7 +137,7 @@ describe("LeeTKOB workspace", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/Published deduction/)).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Submit appeal" }),
+      screen.queryByRole("button", { name: "Appeal this deduction" }),
     ).not.toBeInTheDocument();
   });
   it("refreshes a queued result automatically until the worker reports it judged", async () => {

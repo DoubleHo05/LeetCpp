@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -105,6 +106,60 @@ func TestReviewQueue_AuthorizationAndOwnership(t *testing.T) {
 	}
 }
 
+func TestPublishRequiresSubmissionDeadline(t *testing.T) {
+	store, auth := setupTestEnvironment()
+	lab := &Lab{ID: "open-lab", ClassID: "class-a", ClosesAt: time.Now().Add(time.Hour)}
+	store.AddLab(lab)
+	if err := store.PublishLab(lab.ID); !errors.Is(err, errLabStillOpen) {
+		t.Fatalf("PublishLab before deadline: got %v, want errLabStillOpen", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/labs/"+lab.ID+"/publish", nil)
+	req.SetPathValue("labId", lab.ID)
+	req.Header.Set("Authorization", "Bearer token-ta-1")
+	rec := httptest.NewRecorder()
+	NewPublishLabHandler(store, auth).ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict || !bytes.Contains(rec.Body.Bytes(), []byte("submission-window-open")) {
+		t.Fatalf("early Publish returned %d: %s", rec.Code, rec.Body.String())
+	}
+	if state, _ := store.Lab(lab.ID); state.Published {
+		t.Fatal("early Publish changed lab state")
+	}
+	lab.ClosesAt = time.Now().Add(-time.Hour)
+	if err := store.PublishLab(lab.ID); err != nil {
+		t.Fatalf("PublishLab after deadline: %v", err)
+	}
+}
+
+func TestReviewUnsureUsesConstraintDeductionAndCodeEvidence(t *testing.T) {
+	store, auth := setupTestEnvironment()
+	store.AddLab(&Lab{ID: "lab", ClassID: "class-a"})
+	store.AddConstraint(&Constraint{ID: "C1", LabID: "lab", Text: "No sort", Deduction: 4})
+	store.Create(&Submission{ID: "sub", LabID: "lab", StudentID: "u-stu1", Code: "int main() {\n  sort();\n}", Status: "judged"}, "u-stu1", "lab", "key", "fp")
+	if err := store.SaveVerdict(&Verdict{ID: "v", SubmissionID: "sub", ConstraintID: "C1", Verdict: "unsure"}); err != nil {
+		t.Fatal(err)
+	}
+	handler := NewReviewVerdictHandler(store, auth)
+	call := func(body string, want int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/verdicts/v/review", bytes.NewBufferString(body))
+		req.SetPathValue("verdictId", "v")
+		req.Header.Set("Authorization", "Bearer token-ta-1")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("review %s returned %d: %s", body, rec.Code, rec.Body)
+		}
+	}
+	call(`{"verdict":"violation","deduction":1}`, http.StatusBadRequest)
+	call(`{"verdict":"violation"}`, http.StatusBadRequest)
+	call(`{"verdict":"violation","evidence":[{"line":2,"text":"wrong code"}]}`, http.StatusBadRequest)
+	call(`{"verdict":"violation","evidence":[{"line":2,"text":"  sort();"}]}`, http.StatusOK)
+	items, err := store.ReviewItems("lab")
+	if err != nil || len(items) != 1 || items[0].Verdict != "violation" || items[0].AppliedDeduction != 4 {
+		t.Fatalf("review did not apply the configured deduction: %+v, %v", items, err)
+	}
+}
+
 func TestReviewVerdictAndPublishEnforcement(t *testing.T) {
 	store, auth := setupTestEnvironment()
 	labID := "7c9e6679-7425-40de-944b-e07fc1f90ae7"
@@ -112,9 +167,10 @@ func TestReviewVerdictAndPublishEnforcement(t *testing.T) {
 	store.AddLab(&Lab{
 		ID:       labID,
 		ClassID:  "class-a",
-		OpensAt:  time.Now().Add(-1 * time.Hour),
-		ClosesAt: time.Now().Add(1 * time.Hour),
+		OpensAt:  time.Now().Add(-3 * time.Hour),
+		ClosesAt: time.Now().Add(-1 * time.Hour),
 	})
+	store.AddConstraint(&Constraint{ID: "C1", LabID: labID, Text: "No sort", Deduction: 3})
 
 	subID := "sub-pub-test"
 	store.Create(&Submission{
@@ -122,7 +178,7 @@ func TestReviewVerdictAndPublishEnforcement(t *testing.T) {
 		LabID:     labID,
 		StudentID: "u-stu1",
 		Status:    "judged",
-		CreatedAt: time.Now().UTC(),
+		CreatedAt: time.Now().Add(-2 * time.Hour).UTC(),
 	}, "u-stu1", labID, "key-p1", "fp-p1")
 
 	verdictID := "v-unreviewed-pub"
@@ -138,7 +194,7 @@ func TestReviewVerdictAndPublishEnforcement(t *testing.T) {
 	pubHandler := NewPublishLabHandler(store, auth)
 	reviewHandler := NewReviewVerdictHandler(store, auth)
 
-	otherTA := httptest.NewRequest(http.MethodPost, "/verdicts/"+verdictID+"/review", bytes.NewBufferString(`{"deduction":3}`))
+	otherTA := httptest.NewRequest(http.MethodPost, "/verdicts/"+verdictID+"/review", bytes.NewBufferString(`{"verdict":"violation"}`))
 	otherTA.SetPathValue("verdictId", verdictID)
 	otherTA.Header.Set("Authorization", "Bearer token-ta-2")
 	otherTAResponse := httptest.NewRecorder()
@@ -159,7 +215,7 @@ func TestReviewVerdictAndPublishEnforcement(t *testing.T) {
 	}
 
 	// 2. TA reviews verdict and sets deduction
-	revBody := bytes.NewBufferString(`{"deduction": 3.0}`)
+	revBody := bytes.NewBufferString(`{"verdict":"violation"}`)
 	revReq := httptest.NewRequest(http.MethodPost, "/verdicts/"+verdictID+"/review", revBody)
 	revReq.SetPathValue("verdictId", verdictID)
 	revReq.Header.Set("Authorization", "Bearer token-ta-1")
