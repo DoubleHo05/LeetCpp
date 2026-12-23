@@ -1,42 +1,38 @@
-# Bàn giao PA05 cho nhóm
+# PA05 — bàn giao để làm tiếp
+
+Đọc file này trước khi tiếp tục trên `feat/pa5-handover`. Tài liệu chi tiết nằm ở [PA5.md](PA5.md), [hợp đồng API appeals](docs/contract/pa5-appeals.md), [kết quả kiểm tra local](docs/evidence/pa5-local-checks.md) và [bảng tự chấm](SELF_ASSESSMENT_REPORT.md).
 
 **Hạn nộp:** 22:00 ngày 23/12/2026 (giờ Việt Nam).
 
 **Giữ bản chấm:** Duy trì deployment public chạy đúng commit gắn tag `pa5` từ ngày 24/12 đến 22:00 ngày 30/12/2026.
 
-**Mốc code hiện tại:** `main` tại `47d8920`, đã merge PA04. Khi soạn bàn giao, các thay đổi PA05 còn ở working tree và chưa có tag `pa5`. Điểm tự chấm tạm thời là **22/100**.
+**Mốc nền:** `main` tại `47d8920`, đã merge PA04. Các thay đổi PA05 nằm trên nhánh `feat/pa5-handover`; đối chiếu commit và trạng thái push bằng Git trước khi triển khai. **Chưa tạo tag `pa5`** và chưa có bằng chứng bản PA05 đang chạy public. Điểm tự chấm thận trọng là **22/100**, không phải điểm chính thức và chưa phản ánh tính năng đã triển khai.
 
-## Phần nhóm có thể dùng ngay
+## Đã làm cho PA05
 
-| Hạng mục | Tài liệu và trạng thái |
+| Phần | Trạng thái cụ thể |
 | --- | --- |
-| Hồ sơ nộp | [PA5.md](PA5.md) có hướng dẫn và các mục chờ kết quả. [Bảng tự chấm](SELF_ASSESSMENT_REPORT.md) ghi điểm dựa trên bằng chứng hiện có. |
-| Post-mortem và AI log | [Post-mortem lỗi LayoutProps](docs/postmortem/2026-11-01-layoutprops-ci.md) có timeline và bằng chứng CI. [AI-LOG.md](AI-LOG.md) có mục #26–27 cho PA05. |
-| Load test | [Runner](load/run.py), [Dockerfile](load/Dockerfile), [bài C++ mẫu](load/submission.cpp) và [mẫu kết quả](load/RESULT.md) đã sẵn sàng để chạy thử. API giả lập nhận đủ 80 lượt gửi đầu trong 0,094 giây và trả đủ 80 kết quả. Đã kiểm tra retry `429` giữ nguyên idempotency key. Còn chờ build image và chạy trên deployment public. |
-| Tài khoản chấm | Có mẫu `ACCESS.md` trống ở máy đã chuẩn bị hồ sơ. [`.gitignore`](.gitignore) bỏ qua file này. Người deploy điền bản local và chuyển riêng cho người đóng zip. |
+| Chi tiết điểm trừ sau Publish | `GET /submissions/{id}` trả tổng trừ, điểm và từng khoản trừ gồm ràng buộc, số điểm, dòng bằng chứng, lý do và verdict ID. Trước Publish không trả dữ liệu chấm của TA; sinh viên khác không xem được bài. Chỉ bài nộp cuối trước hạn được tính và đưa vào review queue. Xem [store](backend/internal/api/store.go), [PostgreSQL](backend/internal/api/postgres.go) và [UI](frontend/app/page.tsx). |
+| Giao diện realtime | Trang sinh viên lấy lại trạng thái bài nộp mỗi 2 giây khi đang mở bài; hiển thị chi tiết điểm trừ và appeals. TA có giao diện xem và quyết định appeal. |
+| Appeals | Sinh viên gửi giải trình cho từng khoản trừ trong 7 ngày sau Publish; một appeal cho mỗi khoản. TA của lớp chấp nhận hoặc bác với lý do. Chấp nhận bỏ khoản trừ và cập nhật điểm, bác giữ appeal đóng. Có kiểm tra quyền, hợp đồng HTTP, lưu PostgreSQL và audit. Xem [API](backend/internal/api/appeals.go), [PostgreSQL](backend/internal/api/postgres_appeals.go), [migration](backend/migrations/005_appeals.sql). |
+| Hỗ trợ vận hành | API có `GET /version` để đối chiếu SHA. Có cấu hình 80 token sinh viên thử tải qua biến môi trường của API. [Runner](load/run.py), [Dockerfile](load/Dockerfile), [bài mẫu](load/submission.cpp) và [mẫu báo cáo](load/RESULT.md) đã có. |
+| Hồ sơ | [PA5.md](PA5.md), [AI-LOG.md](AI-LOG.md), [postmortem](docs/postmortem/2026-11-01-layoutprops-ci.md), hợp đồng appeals và mẫu bằng chứng đã được soạn. Postmortem có 7 mục, timeline và link CI trước/sau khi sửa. |
 
-## Việc cần nhận và bàn giao lại
+**Đã kiểm tra local:** `make check` và `TestPostgresHumanGate` trên PostgreSQL local thành công; xem [output đã ghi](docs/evidence/pa5-local-checks.md). Frontend có sáu test qua hai file, gồm polling, chi tiết khoản trừ, appeal bị bác/chấp nhận, đổi tài khoản khi polling còn chờ và quyết định TA. Docker image load đã build thành công ở local. Lần thử load 80/80 là trên API giả lập, **không phải** lần chạy public với model thật.
 
-| Thứ tự | Người phụ trách | Việc cần làm | Bằng chứng trả lại |
-| --- | --- | --- | --- |
-| **1A · Làm ngay** | **Tính năng** | Dùng nền PA04. Thêm cập nhật judge tự động và phúc khảo theo [FAQ dẫn trong PA5.md](PA5.md#product-owner-faq). Kiểm thử chặn phúc khảo trước Publish và phúc khảo bài người khác. Kiểm thử bác có lý do và chấp nhận làm cập nhật điểm, giữ lịch sử ai quyết định, lúc nào, vì sao. FAQ giữ phúc khảo đã bác ở trạng thái đóng, nên dùng khoản trừ riêng để kiểm thử ca chấp nhận. | PR hoặc SHA, kết quả `make check`, bài test và các bước tái hiện. |
-| **1B · Làm song song** | **Deploy** | Dựng URL HTTPS, PostgreSQL và worker có sandbox. Kiểm tra một bài đi hết API → queue → worker → verdict. Bổ sung endpoint phiên bản, chốt cấu hình từng môi trường và cách rollback. Chuẩn bị tài khoản Admin, TA, hai sinh viên cùng lớp và 80 tài khoản riêng cho lab tải. | URL public, endpoint version, SHA đang chạy, các bước deploy và rollback. Điền phần [deployment](PA5.md#public-deployment) và tạo `ACCESS.md` local. |
-| **2 · Khi API và worker chạy** | **Deploy + tính năng** | Nối log theo submission ID và trace qua API, queue, worker, sandbox, hard rules, model đến verdict. Dựng dashboard, ghi SLO và thu bằng chứng alert đã kích hoạt. Cấp quyền xem. | Link dashboard/trace, submission ID và giờ của một lượt thử, timestamp alert khớp log hoặc thông báo, model đang dùng và chi phí đo của một lab. Điền [PA5.md](PA5.md#observability-slo-and-alert) và [AI-LOG.md](AI-LOG.md#pa05-operational-evidence-pending). |
-| **3 · Khi có tài khoản test và telemetry** | **Deploy chạy, QA gom bằng chứng** | Làm theo [lệnh Docker](PA5.md#load-test), điền `.env.pa5-load` local. Chạy đủ 80 tài khoản vào cùng lab, giữ sandbox và cap bật. Đối chiếu danh sách submission ID với telemetry để đo model calls và USD. | Điền [load/RESULT.md](load/RESULT.md) với giờ, URL/SHA thực chạy, JSON, ảnh dashboard, số liệu server/model, điểm nghẽn đầu tiên và commit sửa nếu có. Mục tiêu rubric: gửi đủ trong 10 giây, 80/80 có kết quả trong 15 phút, không trùng, không 5xx. |
-| **4 · Chốt bản nộp** | **Cả nhóm, QA đóng gói** | Chạy `make check` trước khi push. Người có quyền chốt và push tag `pa5`, xác minh version public khớp SHA. Sau khi tag, quay một video liên tục tối đa 10 phút trên URL public và điền link vào PA5.md. Chốt điểm theo bằng chứng và bảo đảm một thành viên nộp đúng hạn. | Tag trên origin, URL/SHA đối chiếu, link video, bản tự chấm cuối và 1 zip chứa repo, `.git` và `ACCESS.md`. |
+## Làm tiếp theo thứ tự
 
-## Cách chuyển giao
+1. **Chốt chức năng trước.** Publish đã được sửa ở cả hai store để từ chối trước hạn nộp theo FAQ-12. Review đã được đổi sang quyết định `pass`/`violation`, lấy khoản trừ từ constraint theo FAQ-11; `unsure` sang `violation` đòi dòng bằng chứng khớp code theo FAQ-09. Quy tắc chỉ tính bài cuối trước hạn đã được áp dụng cho hàng đợi, điểm và appeal ở cả hai store. Test tích hợp PostgreSQL, test giao diện và `make check` đã qua với PostgreSQL local; xem [bằng chứng](docs/evidence/pa5-local-checks.md). Cần kiểm tra hành vi tương ứng trên bản public gắn tag và cập nhật hợp đồng theo mọi thay đổi tiếp theo.
+2. **Làm khả năng quan sát và chuẩn bị thử tải.** Log local đã có `submission_id` qua API, queue, worker, sandbox test, hard rules, model và bước lưu verdict. [Runbook](docs/observability/pa5-runbook.md) đã có truy vấn dashboard, SLO đề xuất và ngưỡng alert; chưa có dashboard, trace hay alert chạy trên public. Render và Vercel hiện yêu cầu đăng nhập để kiểm tra deployment. Cần xác minh khả năng tìm log trên deployment và tạo trace thực qua các bước đó. Docker image của load runner đã build thành công local. Chuẩn bị 80 tài khoản riêng, lab mở có bài C++ mẫu và ràng buộc gọi model. File `env.pa5-load` người dùng gửi hiện là mẫu trống.
+3. **Rà và chốt mã nguồn.** Xem diff của cả file tracked lẫn untracked; đừng bỏ quên migration, tests và docs. Chạy lại `make check` trước khi push. Đối chiếu SHA trên remote sau khi push. Cập nhật các câu cũ trong [PA5.md](PA5.md) và [bảng tự chấm](SELF_ASSESSMENT_REPORT.md) khi đã có bằng chứng mới.
+4. **Khi sẵn sàng mới triển khai và lấy bằng chứng.** Xác minh repo GitHub mà Vercel đang kết nối vì người dùng nói đó là repo khác `DoubleHo05/LeetCpp`. Người triển khai đối chiếu SHA của frontend, API, worker với tag `pa5`; ghi URL HTTPS, `/version`, cách deploy/rollback, tài khoản chấm trong `ACCESS.md` local. Quay walkthrough sáu bước trên public URL; thu log, trace, dashboard và alert đã kích hoạt. Chạy 80 submission thật trong 10 giây, theo dõi đủ 80 kết quả trong 15 phút, không trùng/5xx, ghi model calls, USD, ảnh dashboard và điểm nghẽn vào [load/RESULT.md](load/RESULT.md). Sau đó chốt điểm tự chấm và đóng gói.
 
-1. **Chuyển phần code và tài liệu qua Git.** Người có quyền tạo nhánh `codex/pa5-handover` từ working tree hiện tại, rà diff, rồi commit các file công khai trong danh sách bên dưới. Push nhánh và mở PR vào `main`. Gửi link PR cho nhóm. Nếu chưa thể push, gửi riêng một zip tạm với đúng danh sách file công khai, để đồng đội chép vào checkout tại `47d8920`. Zip tạm này khác zip nộp bài.
-2. **Chuyển quyền truy cập qua kênh riêng.** Người deploy giữ `.env.pa5-load` ở máy chạy load test. Người đóng zip nhận `ACCESS.md` qua kênh riêng, đặt ở root checkout và kiểm tra `git check-ignore -v ACCESS.md` trước khi đóng gói. File này chứa tài khoản Admin, TA, hai sinh viên và quyền chỉ đọc cho logs, traces, dashboard/alert. Dùng tài khoản riêng cho chấm. Giữ thông tin đăng nhập ngoài PR, tin nhắn nhóm công khai và ảnh dashboard.
-3. **Chốt đầu mối và nơi trả bằng chứng.** Khi nhận bàn giao, mỗi người xác nhận việc mình nhận và thời điểm dự kiến trả kết quả. Gửi lại link PR/SHA, URL phiên bản và link bằng chứng theo bảng trên. Người nộp cập nhật [bảng tự chấm](SELF_ASSESSMENT_REPORT.md), kiểm tra zip có `.git` và `ACCESS.md`, đặt tên `<StudentID1>-<StudentID2>-<StudentID3>_<total>.zip` với MSSV tăng dần và nộp bằng tài khoản trường của một thành viên.
+**Điểm số hiện tại:** [SELF_ASSESSMENT_REPORT.md](SELF_ASSESSMENT_REPORT.md) ghi 0/10 deploy, 0/20 chức năng public, 0/20 observability, 0/20 load thật, 17/20 postmortem, 5/10 AI log. `make check` qua là bằng chứng chất lượng local, chưa thay được các bằng chứng public mà rubric yêu cầu.
 
-### Danh sách file công khai để chuyển
+## Tệp cần mang theo khi tiếp tục
 
-- [.gitignore](.gitignore), [PA5-HANDOVER.md](PA5-HANDOVER.md), [PA5.md](PA5.md), [AI-LOG.md](AI-LOG.md) và [SELF_ASSESSMENT_REPORT.md](SELF_ASSESSMENT_REPORT.md)
-- [Post-mortem LayoutProps](docs/postmortem/2026-11-01-layoutprops-ci.md)
-- [Dockerfile](load/Dockerfile), [run.py](load/run.py), [submission.cpp](load/submission.cpp) và [RESULT.md](load/RESULT.md)
+- Mã PA05: `backend/cmd/api/main.go`, `backend/internal/api/{store,postgres,review_queue,appeals,postgres_appeals}.go`, `backend/migrations/005_appeals.sql`, `frontend/app/page.tsx`.
+- Kiểm tra: `backend/internal/api/appeals_test.go`, `backend/internal/api/postgres_human_gate_test.go`, [bằng chứng local](docs/evidence/pa5-local-checks.md).
+- Hồ sơ: [PA5.md](PA5.md), [AI-LOG.md](AI-LOG.md), [SELF_ASSESSMENT_REPORT.md](SELF_ASSESSMENT_REPORT.md), [postmortem](docs/postmortem/2026-11-01-layoutprops-ci.md), [hợp đồng appeals](docs/contract/pa5-appeals.md), [báo cáo tải](load/RESULT.md).
 
-### Tin nhắn gửi nhóm
-
-> Mình đã chuẩn bị hồ sơ PA05, post-mortem và load runner. Mọi người xem PA5-HANDOVER.md trong PR để nhận phần deploy hoặc tính năng. Mình phụ trách QA, hồ sơ và đóng gói. Bạn deploy gửi lại URL, version/SHA, link dashboard và kết quả load test. Mình nhận thông tin tài khoản chấm qua kênh riêng.
+Giữ `.env`, `.env.pa5-load`, token và `ACCESS.md` ngoài Git. `ACCESS.md` chỉ đưa vào zip nộp qua kênh riêng, với tài khoản chấm và quyền đọc dashboard. Trước khi đóng gói, đối chiếu toàn bộ hồ sơ với rubric và bằng chứng thật; không điền số liệu giả vào các mục còn chờ.

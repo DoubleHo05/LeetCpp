@@ -408,3 +408,21 @@ public run, with links to the evidence below.
 | Dashboard and alert | Read-only dashboard and trace links, configured SLO and alert rule, and a real firing timestamp matched to logs or a notification. |
 | Model and spend | Model used on the public deployment, measured spend in USD for one lab, cap and telemetry source. |
 | Public load test | Actual run output, dashboard screenshot and bottleneck evidence in [the run report](load/RESULT.md). |
+
+## 2026-12-23 #28 — PA #5 published deduction documentation
+
+**Tools:** Codex, the PA #5 rubric PDF, and read-only inspection of the API, student page and existing tests.
+
+**Changed:** Documented the current post-Publish total (`deductionApplied`) and the missing per-constraint amount, evidence and reason in [PA5.md](PA5.md#published-deduction-detail-current-state-and-handoff). The product-owner FAQ also exposed a mismatch to resolve: the TA review endpoint accepts an arbitrary deduction, while FAQ-11 ties the deduction to the constraint and requires a reasoned correction for an exception. Updated the feature handoff and self-assessment without changing the provisional score. The supplied load environment file contains empty configuration fields, so no public load result was recorded.
+
+**Rejected:** Claiming that the total shown after a manual Refresh satisfies the rubric's published deduction detail or real-time result requirement. No application code or tests were changed or run in this documentation-only pass.
+
+## 2026-12-23 #29 — PA #5 deduction details and appeal implementation
+
+**Tools:** Codex, the PA #5 rubric, the product-owner FAQ and local source inspection.
+
+**Changed:** Added published deduction items and a score to the student's submission response, polling on the student page, a TA-facing reason input, student appeal submission, TA decisions, and a PostgreSQL migration with a decision audit table. Added in-memory and PostgreSQL API regression checks for appeal and publication behavior. The review queue and published mark now select the student's latest submission, per FAQ-02. Added a `GET /version` endpoint for the deployment owner to compare the running commit with `pa5`. The API can register 80 distinct load-test students from an environment-supplied token list, aligned with the load runner's input. Documented a deployment runbook based on the PA03 hosts while marking its URLs as historical; the PA05 public deployment has not happened.
+
+**Check:** `GOCACHE=/tmp/leetcpp-pa5-go-build go build ./...` passed from `backend/`. A frontend `pnpm typecheck` attempt triggered package downloads because its local Next.js and TypeScript binaries were absent; network resolution failed, so the attempt was stopped and its generated `.pnpm-store` removed. The project owner restored dependencies and ran `make check`: backend vet/build/tests and frontend lint/format/typecheck/tests passed. The owner then started the configured PostgreSQL container and ran `TestPostgresHumanGate` with `PA4_TEST_DATABASE_URL`; it passed on a disposable schema. The assistant did not run tests, as requested.
+
+**Rejected:** Treating local green checks as proof that the public deployment satisfies criterion 2. The branch still needs public walkthrough evidence. The review endpoint's freely entered deduction amount still conflicts with FAQ-11 and requires follow-up.

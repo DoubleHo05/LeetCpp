@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"path/filepath"
 	"regexp"
@@ -176,6 +177,7 @@ func (h *SubmitHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	log.Printf("submission_id=%s lab_id=%s stage=api.accepted", sub.ID, sub.LabID)
 	writeSubmission(w, http.StatusCreated, sub)
 }
 

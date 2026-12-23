@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 const accounts = [
@@ -21,9 +21,32 @@ type Lab = {
 type Submission = {
   id: string;
   status: string;
+  code?: string;
   result?: string;
   testResults?: string[];
   deductionApplied?: number;
+  score?: number;
+  deductions?: {
+    verdictId: string;
+    constraintId: string;
+    constraintText: string;
+    amount: number;
+    evidence: { line: number; text: string }[];
+    reason: string;
+  }[];
+  appeals?: Appeal[];
+};
+type Appeal = {
+  id: string;
+  verdictId: string;
+  submissionId: string;
+  explanation: string;
+  status: "pending" | "accepted" | "rejected";
+  decisionReason?: string;
+  decidedBy?: string;
+  decidedAt?: string;
+  priorDeduction: number;
+  newDeduction: number;
 };
 type ReviewItem = {
   verdictId: string;
@@ -44,9 +67,47 @@ export default function Home() {
   const [lab, setLab] = useState<Lab>();
   const [submission, setSubmission] = useState<Submission>();
   const [items, setItems] = useState<ReviewItem[]>();
+  const [reviewCode, setReviewCode] = useState<Record<string, string>>({});
+  const [appeals, setAppeals] = useState<Appeal[]>();
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const isStudent = account.startsWith("student-");
+
+  useEffect(() => {
+    if (!isStudent || !submission?.id) return;
+    const id = submission.id;
+    const token = account;
+    let active = true;
+    let polling = false;
+    const refresh = async () => {
+      if (polling || document.visibilityState === "hidden") return;
+      polling = true;
+      try {
+        const response = await fetch(
+          `/judge-api/submissions/${encodeURIComponent(id)}`,
+          {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: "no-store",
+          },
+        );
+        if (response.ok) {
+          const next = (await response.json()) as Submission;
+          if (active)
+            setSubmission((current) => (current?.id === id ? next : current));
+        }
+      } catch {
+        // A transient polling error should not erase the last visible result.
+      } finally {
+        polling = false;
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 2000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [account, isStudent, submission?.id]);
 
   async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     const headers = new Headers(init.headers);
@@ -75,6 +136,8 @@ export default function Home() {
     setLab(undefined);
     setSubmission(undefined);
     setItems(undefined);
+    setReviewCode({});
+    setAppeals(undefined);
     setNotice("");
   }
 
@@ -91,6 +154,8 @@ export default function Home() {
       setLabId(created.id);
       setLab(await api<Lab>(`/labs/${created.id}`));
       setItems(undefined);
+      setReviewCode({});
+      setAppeals(undefined);
       setNotice("Lab created. Share its ID with students.");
     });
   }
@@ -111,6 +176,11 @@ export default function Home() {
   async function loadQueue() {
     const queue = await api<{ items: ReviewItem[] }>(`${labPath}/review-queue`);
     setItems(queue.items);
+  }
+
+  async function loadAppeals() {
+    const response = await api<{ items: Appeal[] }>(`${labPath}/appeals`);
+    setAppeals(response.items);
   }
 
   return (
@@ -162,6 +232,8 @@ export default function Home() {
                 setLab(undefined);
                 setSubmission(undefined);
                 setItems(undefined);
+                setReviewCode({});
+                setAppeals(undefined);
                 run(async () => setLab(await api<Lab>(labPath)));
               }}
             >
@@ -174,6 +246,8 @@ export default function Home() {
                   setLab(undefined);
                   setSubmission(undefined);
                   setItems(undefined);
+                  setReviewCode({});
+                  setAppeals(undefined);
                 }}
                 required
               />
@@ -211,6 +285,27 @@ export default function Home() {
                     />
                     <button disabled={busy}>Submit</button>
                   </form>
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const data = new FormData(event.currentTarget);
+                      const id = String(data.get("submissionId") || "").trim();
+                      if (!id) return;
+                      run(async () =>
+                        setSubmission(
+                          await api<Submission>(
+                            `/submissions/${encodeURIComponent(id)}`,
+                          ),
+                        ),
+                      );
+                    }}
+                  >
+                    <label htmlFor="submission-id">
+                      Open a previous submission by ID
+                    </label>
+                    <input id="submission-id" name="submissionId" required />
+                    <button disabled={busy}>Open submission</button>
+                  </form>
                   {submission && (
                     <div aria-live="polite">
                       <p>Submission {submission.id}</p>
@@ -226,10 +321,95 @@ export default function Home() {
                         </ol>
                       )}
                       {submission.deductionApplied !== undefined && (
-                        <p>
-                          Published deduction: {submission.deductionApplied}{" "}
-                          points
-                        </p>
+                        <>
+                          <p>
+                            Published deduction: {submission.deductionApplied}{" "}
+                            points
+                          </p>
+                          {submission.score !== undefined && (
+                            <p>Published mark: {submission.score}/10</p>
+                          )}
+                          {submission.deductions?.map((item) => (
+                            <article key={item.verdictId}>
+                              <h3>
+                                {item.constraintText || item.constraintId}
+                              </h3>
+                              <p>Deduction: {item.amount} points</p>
+                              <p>Reason: {item.reason}</p>
+                              {item.evidence.map((line) => (
+                                <pre key={line.line}>
+                                  {line.line}: {line.text}
+                                </pre>
+                              ))}
+                              {submission.appeals?.some(
+                                (appeal) => appeal.verdictId === item.verdictId,
+                              ) ? (
+                                <p>
+                                  Appeal already submitted for this deduction.
+                                </p>
+                              ) : (
+                                <form
+                                  onSubmit={(event) => {
+                                    event.preventDefault();
+                                    const data = new FormData(
+                                      event.currentTarget,
+                                    );
+                                    run(async () => {
+                                      await api(
+                                        `/verdicts/${item.verdictId}/appeals`,
+                                        {
+                                          method: "POST",
+                                          headers: {
+                                            "Content-Type": "application/json",
+                                          },
+                                          body: JSON.stringify({
+                                            explanation: String(
+                                              data.get("explanation") || "",
+                                            ),
+                                          }),
+                                        },
+                                      );
+                                      setSubmission(
+                                        await api<Submission>(
+                                          `/submissions/${submission.id}`,
+                                        ),
+                                      );
+                                    });
+                                  }}
+                                >
+                                  <label htmlFor={`${item.verdictId}-appeal`}>
+                                    Appeal explanation
+                                  </label>
+                                  <textarea
+                                    id={`${item.verdictId}-appeal`}
+                                    name="explanation"
+                                    maxLength={2000}
+                                    required
+                                  />
+                                  <button disabled={busy}>
+                                    Appeal this deduction
+                                  </button>
+                                </form>
+                              )}
+                            </article>
+                          ))}
+                          {submission.appeals?.map((appeal) => (
+                            <article key={appeal.id}>
+                              <h3>Appeal for {appeal.verdictId}</h3>
+                              <p>Status: {appeal.status}</p>
+                              <p>Your explanation: {appeal.explanation}</p>
+                              {appeal.decisionReason && (
+                                <p>TA reason: {appeal.decisionReason}</p>
+                              )}
+                              {appeal.decidedBy && (
+                                <p>
+                                  Decided by {appeal.decidedBy} at{" "}
+                                  {appeal.decidedAt}
+                                </p>
+                              )}
+                            </article>
+                          ))}
+                        </>
                       )}
                       <button
                         disabled={busy}
@@ -252,6 +432,9 @@ export default function Home() {
                 <div className="actions">
                   <button disabled={busy} onClick={() => run(loadQueue)}>
                     Load review queue
+                  </button>
+                  <button disabled={busy} onClick={() => run(loadAppeals)}>
+                    Load appeals
                   </button>
                   <button
                     disabled={busy}
@@ -288,6 +471,30 @@ export default function Home() {
                     Submission {item.submissionId} · Default deduction{" "}
                     {item.defaultDeduction}
                   </p>
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      run(async () => {
+                        const detail = await api<Submission>(
+                          `/submissions/${item.submissionId}`,
+                        );
+                        setReviewCode((current) => ({
+                          ...current,
+                          [item.submissionId]: detail.code || "",
+                        }));
+                      })
+                    }
+                  >
+                    View code for {item.submissionId}
+                  </button>
+                  {reviewCode[item.submissionId] !== undefined && (
+                    <pre aria-label={`Code for ${item.submissionId}`}>
+                      {reviewCode[item.submissionId]
+                        .split("\n")
+                        .map((line, index) => `${index + 1}: ${line}`)
+                        .join("\n")}
+                    </pre>
+                  )}
                   {item.evidence.map((evidence) => (
                     <pre key={evidence.line}>
                       {evidence.line}: {evidence.text}
@@ -302,33 +509,123 @@ export default function Home() {
                           method: "POST",
                           headers: { "Content-Type": "application/json" },
                           body: JSON.stringify({
-                            deduction: Number(data.get("deduction")),
+                            verdict: String(data.get("verdict")),
+                            evidence:
+                              data.get("evidenceLine") &&
+                              data.get("evidenceText")
+                                ? [
+                                    {
+                                      line: Number(data.get("evidenceLine")),
+                                      text: String(data.get("evidenceText")),
+                                    },
+                                  ]
+                                : [],
+                            reason: String(data.get("reason") || ""),
                           }),
                         });
                         await loadQueue();
                       });
                     }}
                   >
-                    <label htmlFor={item.verdictId}>TA deduction</label>
-                    <input
+                    <label htmlFor={item.verdictId}>TA decision</label>
+                    <select
                       id={item.verdictId}
-                      name="deduction"
-                      type="number"
-                      min="0"
-                      max="10"
-                      step="0.01"
+                      name="verdict"
                       defaultValue={
-                        item.reviewed
-                          ? item.appliedDeduction
-                          : item.verdict === "violation"
-                            ? item.defaultDeduction
-                            : 0
+                        item.verdict === "unsure" ? "" : item.verdict
                       }
                       required
+                    >
+                      <option value="" disabled>
+                        Choose a decision
+                      </option>
+                      <option value="pass">Pass</option>
+                      <option value="violation">
+                        Violation (deduct {item.defaultDeduction})
+                      </option>
+                    </select>
+                    <label htmlFor={`${item.verdictId}-evidence-line`}>
+                      Evidence line (required when changing to violation)
+                    </label>
+                    <input
+                      id={`${item.verdictId}-evidence-line`}
+                      name="evidenceLine"
+                      type="number"
+                      min="1"
+                    />
+                    <label htmlFor={`${item.verdictId}-evidence-text`}>
+                      Code at that line
+                    </label>
+                    <input
+                      id={`${item.verdictId}-evidence-text`}
+                      name="evidenceText"
+                    />
+                    <label htmlFor={`${item.verdictId}-reason`}>
+                      Reason for student
+                    </label>
+                    <input
+                      id={`${item.verdictId}-reason`}
+                      name="reason"
+                      type="text"
+                      maxLength={2000}
+                      defaultValue={item.reason || ""}
                     />
                     <button disabled={busy}>
                       {item.reviewed ? "Update review" : "Confirm review"}
                     </button>
+                  </form>
+                </article>
+              ))}
+            </section>
+          )}
+
+          {appeals && (
+            <section>
+              <h2>Pending appeals</h2>
+              {!appeals.length && <p>No pending appeals.</p>}
+              {appeals.map((appeal) => (
+                <article key={appeal.id}>
+                  <h3>Submission {appeal.submissionId}</h3>
+                  <p>
+                    Verdict {appeal.verdictId} · {appeal.priorDeduction} points
+                  </p>
+                  <p>Student explanation: {appeal.explanation}</p>
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const data = new FormData(event.currentTarget);
+                      run(async () => {
+                        await api(`/appeals/${appeal.id}/decision`, {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            decision: data.get("decision"),
+                            reason: data.get("reason"),
+                          }),
+                        });
+                        await loadAppeals();
+                      });
+                    }}
+                  >
+                    <label htmlFor={`${appeal.id}-decision`}>Decision</label>
+                    <select
+                      id={`${appeal.id}-decision`}
+                      name="decision"
+                      required
+                    >
+                      <option value="rejected">Reject</option>
+                      <option value="accepted">Accept</option>
+                    </select>
+                    <label htmlFor={`${appeal.id}-reason`}>
+                      Decision reason
+                    </label>
+                    <textarea
+                      id={`${appeal.id}-reason`}
+                      name="reason"
+                      maxLength={2000}
+                      required
+                    />
+                    <button disabled={busy}>Decide appeal</button>
                   </form>
                 </article>
               ))}
