@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -94,20 +95,37 @@ func (h *ReviewVerdictHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 
 	verdictID := r.PathValue("verdictId")
 	var req struct {
-		Deduction *float64 `json:"deduction"`
+		Verdict   string         `json:"verdict"`
+		Evidence  []EvidenceLine `json:"evidence"`
+		Deduction *float64       `json:"deduction"`
+		Reason    string         `json:"reason"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeProblem(w, r, http.StatusBadRequest, "validation-failed", "Validation Failed", "invalid review payload")
 		return
 	}
 
-	if req.Deduction == nil || *req.Deduction < 0 || *req.Deduction > 10 {
-		writeProblem(w, r, http.StatusBadRequest, "validation-failed", "Validation Failed", "deduction must be between 0 and 10")
+	if req.Deduction != nil || (req.Verdict != "pass" && req.Verdict != "violation") {
+		writeProblem(w, r, http.StatusBadRequest, "validation-failed", "Validation Failed", "choose pass or violation; deduction comes from the constraint")
 		return
 	}
-	if err := h.store.ReviewVerdictAs(verdictID, *req.Deduction, user); err != nil {
+	if len(req.Reason) > 2000 {
+		writeProblem(w, r, http.StatusBadRequest, "validation-failed", "Validation Failed", "reason is too long")
+		return
+	}
+	for _, line := range req.Evidence {
+		if line.Line < 1 || strings.TrimSpace(line.Text) == "" {
+			writeProblem(w, r, http.StatusBadRequest, "validation-failed", "Validation Failed", "evidence requires a positive line number and code text")
+			return
+		}
+	}
+	if err := h.store.ReviewVerdictAs(verdictID, req.Verdict, req.Evidence, user, req.Reason); err != nil {
 		if errors.Is(err, errLabPublished) {
 			writeProblem(w, r, http.StatusConflict, "lab-already-published", "Lab Already Published", "published verdicts cannot be edited")
+			return
+		}
+		if errors.Is(err, errInvalidReview) {
+			writeProblem(w, r, http.StatusBadRequest, "validation-failed", "Validation Failed", err.Error())
 			return
 		}
 		writeProblem(w, r, http.StatusNotFound, "verdict-not-found", "Not Found", err.Error())
@@ -118,7 +136,7 @@ func (h *ReviewVerdictHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"verdictId": verdictID,
 		"reviewed":  true,
-		"deduction": req.Deduction,
+		"verdict":   req.Verdict,
 	})
 }
 
@@ -151,6 +169,10 @@ func (h *PublishLabHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.store.PublishLab(labID); err != nil {
+		if errors.Is(err, errLabStillOpen) {
+			writeProblem(w, r, http.StatusConflict, "submission-window-open", "Publish Refused", err.Error())
+			return
+		}
 		writeProblem(w, r, http.StatusConflict, "unreviewed-verdicts-remain", "Publish Refused", err.Error())
 		return
 	}
@@ -310,6 +332,9 @@ func (h *GetSubmissionStatusHandler) ServeHTTP(w http.ResponseWriter, r *http.Re
 		resp["result"] = sub.Result
 		resp["testResults"] = sub.TestResults
 	}
+	if user.Role == RoleTA || user.Role == RoleAdmin {
+		resp["code"] = sub.Code
+	}
 	if user.Role == RoleStudent {
 		amount, published, err := h.store.PublishedDeduction(sub.ID)
 		if err != nil {
@@ -318,6 +343,23 @@ func (h *GetSubmissionStatusHandler) ServeHTTP(w http.ResponseWriter, r *http.Re
 		}
 		if published {
 			resp["deductionApplied"] = amount
+			score := 0.0
+			if sub.Result == "accepted" {
+				score = math.Max(0, math.Round((10-amount)*100)/100)
+			}
+			resp["score"] = score
+			items, err := h.store.PublishedDeductions(sub.ID)
+			if err != nil {
+				writeProblem(w, r, http.StatusServiceUnavailable, "submission-unavailable", "Submission Unavailable", "could not load published deductions")
+				return
+			}
+			resp["deductions"] = items
+			appeals, err := h.store.AppealsForSubmission(sub.ID)
+			if err != nil {
+				writeProblem(w, r, http.StatusServiceUnavailable, "submission-unavailable", "Submission Unavailable", "could not load appeals")
+				return
+			}
+			resp["appeals"] = appeals
 		}
 	}
 

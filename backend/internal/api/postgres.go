@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
+	"time"
 )
 
 type PostgresStore struct {
@@ -49,9 +51,9 @@ func (s *PostgresStore) Lab(id string) (*Lab, bool) {
 	var lab Lab
 	var tests []byte
 	err := s.db.QueryRow(`
-		SELECT id, class_id, title, statement, opens_at, closes_at, published, test_cases
+		SELECT id, class_id, title, statement, opens_at, closes_at, published, published_at, test_cases
 		FROM labs WHERE id::text = $1`, id).Scan(
-		&lab.ID, &lab.ClassID, &lab.Title, &lab.Statement, &lab.OpensAt, &lab.ClosesAt, &lab.Published, &tests)
+		&lab.ID, &lab.ClassID, &lab.Title, &lab.Statement, &lab.OpensAt, &lab.ClosesAt, &lab.Published, &lab.PublishedAt, &tests)
 	if err == nil {
 		err = json.Unmarshal(tests, &lab.TestCases)
 	}
@@ -97,15 +99,20 @@ func (s *PostgresStore) CreateLab(lab *Lab, constraints []*Constraint) error {
 
 func (s *PostgresStore) PublishLab(labID string) error {
 	return s.transaction(func(tx *sql.Tx) error {
-		var exists bool
-		if err := tx.QueryRow("SELECT true FROM labs WHERE id = $1 FOR UPDATE", labID).Scan(&exists); err != nil {
+		var closesAt time.Time
+		if err := tx.QueryRow("SELECT closes_at FROM labs WHERE id = $1 FOR UPDATE", labID).Scan(&closesAt); err != nil {
 			return err
+		}
+		if time.Now().Before(closesAt) {
+			return errLabStillOpen
 		}
 		var pending bool
 		err := tx.QueryRow(`
 			SELECT EXISTS (
 				SELECT 1 FROM submissions s
+				JOIN labs l ON l.id = s.lab_id
 				WHERE s.lab_id = $1 AND s.status IN ('queued', 'judging')
+				AND s.id = (SELECT latest.id FROM submissions latest WHERE latest.lab_id = s.lab_id AND latest.student_id = s.student_id AND latest.created_at <= l.closes_at ORDER BY latest.created_at DESC, latest.id DESC LIMIT 1)
 			)`, labID).Scan(&pending)
 		if err != nil {
 			return err
@@ -122,7 +129,7 @@ func (s *PostgresStore) PublishLab(labID string) error {
 				return errors.New("cannot publish while verdicts await review")
 			}
 		}
-		_, err = tx.Exec("UPDATE labs SET published = true WHERE id = $1", labID)
+		_, err = tx.Exec("UPDATE labs SET published = true, published_at = COALESCE(published_at, NOW()) WHERE id = $1", labID)
 		return err
 	})
 }
@@ -315,14 +322,47 @@ func (s *PostgresStore) PublishedDeduction(submissionID string) (float64, bool, 
 	err := s.db.QueryRow(`
 		SELECT COALESCE((
 			SELECT SUM(v.deduction_applied) FROM verdicts v
-			WHERE v.submission_id = s.id AND v.reviewed_by_ta
+			WHERE v.submission_id = s.id AND v.reviewed_by_ta AND v.verdict = 'violation'
 		), 0)
 		FROM submissions s JOIN labs l ON l.id = s.lab_id
-		WHERE s.id = $1 AND l.published`, submissionID).Scan(&amount)
+		WHERE s.id = $1 AND l.published
+		AND s.id = (SELECT latest.id FROM submissions latest WHERE latest.lab_id = s.lab_id AND latest.student_id = s.student_id AND latest.created_at <= l.closes_at ORDER BY latest.created_at DESC, latest.id DESC LIMIT 1)`, submissionID).Scan(&amount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
 	}
 	return amount, err == nil, err
+}
+
+func (s *PostgresStore) PublishedDeductions(submissionID string) ([]PublishedDeductionItem, error) {
+	rows, err := s.db.Query(`
+		SELECT v.id, v.constraint_id, c.text, v.deduction_applied, v.evidence, v.reason
+		FROM submissions s
+		JOIN labs l ON l.id = s.lab_id AND l.published
+		JOIN verdicts v ON v.submission_id = s.id
+		JOIN constraints c ON c.lab_id = s.lab_id AND c.id = v.constraint_id
+		WHERE s.id = $1 AND v.reviewed_by_ta AND v.verdict = 'violation' AND v.deduction_applied > 0
+		AND s.id = (SELECT latest.id FROM submissions latest WHERE latest.lab_id = s.lab_id AND latest.student_id = s.student_id AND latest.created_at <= l.closes_at ORDER BY latest.created_at DESC, latest.id DESC LIMIT 1)
+		ORDER BY v.constraint_id`, submissionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]PublishedDeductionItem, 0)
+	for rows.Next() {
+		var item PublishedDeductionItem
+		var evidence []byte
+		if err := rows.Scan(&item.VerdictID, &item.ConstraintID, &item.ConstraintText, &item.Amount, &evidence, &item.Reason); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(evidence, &item.Evidence); err != nil {
+			return nil, err
+		}
+		if item.Reason == "" {
+			item.Reason = "The evidence lines violate this constraint."
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
 }
 
 func (s *PostgresStore) ReviewItems(labID string) ([]ReviewItem, error) {
@@ -334,9 +374,11 @@ func readReviewQueue(db interface {
 }, labID string) ([]ReviewItem, error) {
 	rows, err := db.Query(`
 		SELECT v.id, s.id, s.student_id, v.constraint_id, COALESCE(c.text, ''), v.verdict, v.evidence, COALESCE(c.deduction, 0), v.deduction_applied, v.reviewed_by_ta, v.reason
-		FROM submissions s JOIN verdicts v ON v.submission_id = s.id
+		FROM submissions s JOIN labs l ON l.id = s.lab_id JOIN verdicts v ON v.submission_id = s.id
 		LEFT JOIN constraints c ON c.lab_id = s.lab_id AND c.id = v.constraint_id
-		WHERE s.lab_id = $1 ORDER BY s.created_at, s.id, c.id`, labID)
+		WHERE s.lab_id = $1
+		AND s.id = (SELECT latest.id FROM submissions latest WHERE latest.lab_id = s.lab_id AND latest.student_id = s.student_id AND latest.created_at <= l.closes_at ORDER BY latest.created_at DESC, latest.id DESC LIMIT 1)
+		ORDER BY s.created_at, s.id, c.id`, labID)
 	if err != nil {
 		return nil, err
 	}
@@ -360,24 +402,53 @@ func readReviewQueue(db interface {
 	return sampleReviewQueue(labID, items), nil
 }
 
-func (s *PostgresStore) ReviewVerdictAs(id string, deduction float64, user *User) error {
+func (s *PostgresStore) ReviewVerdictAs(id, decision string, evidence []EvidenceLine, user *User, reason string) error {
 	return s.transaction(func(tx *sql.Tx) error {
 		var classID string
 		var published bool
+		var currentReason string
+		var verdict string
+		var code string
+		var constraintDeduction sql.NullFloat64
+		var currentEvidence []byte
 		err := tx.QueryRow(`
-			SELECT l.class_id, l.published FROM verdicts v
+			SELECT l.class_id, l.published, v.reason, v.verdict, c.deduction, v.evidence, s.code FROM verdicts v
 			JOIN submissions s ON s.id = v.submission_id JOIN labs l ON l.id = s.lab_id
-			WHERE v.id::text = $1 FOR UPDATE OF l`, id).Scan(&classID, &published)
+			LEFT JOIN constraints c ON c.lab_id = s.lab_id AND c.id = v.constraint_id
+			WHERE v.id::text = $1 FOR UPDATE OF l, v`, id).Scan(&classID, &published, &currentReason, &verdict, &constraintDeduction, &currentEvidence, &code)
 		if err != nil {
 			return err
 		}
-		if user.Role != RoleAdmin && !user.MemberOf(classID) {
+		if user != nil && user.Role != RoleAdmin && !user.MemberOf(classID) {
 			return sql.ErrNoRows
 		}
 		if published {
 			return errLabPublished
 		}
-		_, err = tx.Exec("UPDATE verdicts SET reviewed_by_ta = true, deduction_applied = $2 WHERE id = $1", id, deduction)
+		if decision != "pass" && decision != "violation" {
+			return errInvalidReview
+		}
+		if decision == "violation" && (!constraintDeduction.Valid || (verdict != "violation" && len(evidence) == 0) || (len(evidence) > 0 && !evidenceMatchesCode(evidence, code))) {
+			return errInvalidReview
+		}
+		var deduction float64
+		if decision == "violation" {
+			deduction = constraintDeduction.Float64
+		}
+		if len(evidence) > 0 {
+			currentEvidence, err = json.Marshal(evidence)
+			if err != nil {
+				return err
+			}
+		}
+		if deduction > 0 {
+			if strings.TrimSpace(reason) != "" {
+				currentReason = strings.TrimSpace(reason)
+			} else if currentReason == "" {
+				currentReason = "The evidence lines violate this constraint."
+			}
+		}
+		_, err = tx.Exec("UPDATE verdicts SET reviewed_by_ta = true, verdict = $2, deduction_applied = $3, reason = $4, evidence = $5 WHERE id = $1", id, decision, deduction, currentReason, currentEvidence)
 		return err
 	})
 }
