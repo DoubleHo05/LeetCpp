@@ -1,0 +1,29 @@
+{
+  "classId": "class-a",
+  "title": "PA05 load test - add two integers",
+  "statement": "Read two signed integers from standard input and print their sum followed by a newline.",
+  "opensAt": "2000-01-01T00:00:00Z",
+  "closesAt": "2100-01-01T00:00:00Z",
+  "constraints": [
+    {
+      "id": "C1",
+      "text": "Compute the sum from the two input integers; do not hard-code a fixed output.",
+      "deduction": 1,
+      "type": "semantic"
+    }
+  ],
+  "tests": [
+    {
+      "input": "1 2\n",
+      "expectedOutput": "3\n"
+    },
+    {
+      "input": "-5 8\n",
+      "expectedOutput": "3\n"
+    },
+    {
+      "input": "0 0\n",
+      "expectedOutput": "0\n"
+    }
+  ]
+}

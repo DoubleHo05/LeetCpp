@@ -18,6 +18,7 @@ from uuid import UUID, uuid4
 
 STUDENTS = 80
 BURST_SECONDS = 10
+SEND_SPACING_SECONDS = 0.1  # 80 first attempts span 7.9 seconds.
 RUN_SECONDS = 890  # Leave time to print before the marking container is stopped.
 REQUEST_SECONDS = 5
 POLL_SECONDS = 4
@@ -137,6 +138,7 @@ def exercise(slot, token, base, lab, barrier, deadline, boundary, payload, run_i
     )
     offset = (slot % 20) * 0.1
     barrier.wait(timeout=10)
+    time.sleep(slot * SEND_SPACING_SECONDS)
     observation.sent_at = time.monotonic()
     for attempt in range(POST_ATTEMPTS):
         code, body, retry = request(submission, deadline)
